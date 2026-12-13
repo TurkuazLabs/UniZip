@@ -1,10 +1,9 @@
 /*
-# 📄 Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/services/LicenseService.java
-# 📌 Amac: UniZip lisans girisi, dogrulama ve cikis is kurallarini yonetmek
-# 📌 Modul - FileType
-# Version: 0.1.61
-# Aciklama: OpenCart API token, cihaz aktivasyonu, offline grace ve feature gate lisans durumu servisidir
-
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/services/LicenseService.java
+Amac: Lisans oturumu ve runtime erisim kurallarini yonetmek
+Modul - Java
+Version: 0.3.1
+Aciklama: Etkin edition ile suresi gecmis Pro erisimini engeller
 Bagimli Oldugu Katman: Service
 */
 package com.unizip.desktop.services;
@@ -24,7 +23,7 @@ public final class LicenseService {
     private final LicenseRepository licenseRepository;
     private final LicenseApiTool licenseApiTool;
     private final DeviceFingerprintTool deviceFingerprintTool;
-    private LicenseState currentState;
+    private volatile LicenseState currentState;
 
     public LicenseService(LicenseRepository licenseRepository, LicenseApiTool licenseApiTool, DeviceFingerprintTool deviceFingerprintTool) {
         this.licenseRepository = licenseRepository;
@@ -130,9 +129,10 @@ public final class LicenseService {
 
     public LicenseState applyOfflineState(String message) {
         LicenseState state = currentState();
-        LicenseStatus status = state.isOfflineGraceValid(Instant.now())
-                ? LicenseStatus.OFFLINE
-                : LicenseStatus.EXPIRED;
+        LicenseStatus status = state.status() == LicenseStatus.INVALID
+                ? LicenseStatus.INVALID
+                : state.isOfflineGraceValid(Instant.now())
+                    ? LicenseStatus.OFFLINE : LicenseStatus.EXPIRED;
         currentState = state.withRuntimeStatus(status, message == null ? "Offline" : message);
         try {
             licenseRepository.save(currentState);
@@ -147,14 +147,13 @@ public final class LicenseService {
     }
 
     public boolean isProUsable() {
-        LicenseState state = currentState();
-        return state.edition() == LicenseEdition.PRO
-                && (state.status() == LicenseStatus.ACTIVE || state.status() == LicenseStatus.OFFLINE);
+        return currentState().effectiveEdition(Instant.now()) == LicenseEdition.PRO;
     }
 
     public String statusText() {
         LicenseState state = currentState();
-        return state.edition().displayName() + " / " + state.status().name();
+        Instant now = Instant.now();
+        return state.effectiveEdition(now).displayName() + " / " + state.effectiveStatus(now).name();
     }
 
     private void validateLoginInput(String apiBaseUrl, String email, char[] password) {

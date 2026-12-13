@@ -1,9 +1,11 @@
-# 📄 Dosya Yolu: apps/desktop/README.md
-# 📌 Amac: UniZip Community projesinin kurulum, test, lisans ve guncelleme bilgisini vermek
-# 📌 Modul - FileType
-# Version: 0.2.0
-# Aciklama: Java 21 Maven tabanli ZIP yoneticisi community gelistirme paketi
-Bagimli Oldugu Katman: Controller | Service | Repo/Model | Tool | View | Language | Config
+<!--
+Dosya Yolu: REPO_ROOT/apps/desktop/README.md
+Amac: Desktop kurulum, test, lisans ve guncelleme bilgisi
+Modul - Markdown
+Version: 0.3.1
+Aciklama: Java 21 desktop ve etkin lisans durumu
+Bagimli Oldugu Katman: Documentation
+-->
 
 # UniZip Community v0.3.1
 
@@ -85,6 +87,12 @@ scripts\run-ci-local.bat
 ## Lisans
 
 UniZip, OpenCart 3.x Turkuaz Entitlement API ile email/sifre girisi yapar. Sifre saklanmaz; token ve cihaz bilgisi `userdata/license.yml` icinde tutulur.
+
+## Tek launcher lisans kontrati - gelistirme adayi
+
+Community runtime, saklanan edition ile etkin edition'i ayirir. Pro ACTIVE/OFFLINE yalniz token, son kontrol zamani, mevcut grace ve varsa expiry gecerliyken Pro erisimi verir. Gecmis expiry, gecmis grace, gelecekteki son kontrol veya gecersiz durum Community'ye duser. Bos expiry eski suresiz lisans davranisini korur; yeni grace suresi verilmez. Mevcut lisans yenileme ve UI refresh akislari kullanilir. Bu yerel durum degerlendirmesi imzali telease.v1 dogrulamasi veya sunucu yetkilendirmesinin yerini almaz.
+
+Tek EXE isim degisikligi, private modul kurulumu, online/offline Pro adapter birlestirme ve Windows migration bu adayda yapilmaz. Mevcut Community arsiv yetenekleri ve public runtime bootstrap korunur.
 
 ## Format Destek Durumu
 
