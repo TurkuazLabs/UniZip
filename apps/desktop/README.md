@@ -94,6 +94,12 @@ Bu dal, mevcut ZIP motorunda listeleme, test, onizleme, secili cikarma ve export
 
 Yeni ZIP olusturma kaynak/hedef cakismasini ve kaynak klasoru icinde hedefi reddeder; ayni hedef klasorunde gecici dosya kullanir ve yalniz tamamlanan ZIP'i atomik tasir. Atomik tasimayi desteklemeyen dosya sistemi icin guvensiz fallback yoktur. Mevcut ZIP ekleme, silme, yeniden adlandirma ve dosya guncelleme islemleri de gecici arsivi atomik tasir; merkezi dizin ve okuma limitleri kontrol edilir. Eksik kaynak, kendi arsivini ekleme ve bos klasorle overwrite reddedilir. Kayit bulunmayan silme orijinal baytlari korur. Bu koruma tam metadata korumasi, eszamanli dis yazarlara karsi kilit veya butun arsiv icin tam transaction iddiasi degildir. Gelistirme adayi yayinlanmamistir.
 
+## Tek launcher lisans kontrati - gelistirme adayi
+
+Community runtime, saklanan edition ile etkin edition'i ayirir. Pro ACTIVE/OFFLINE yalniz token, son kontrol zamani, mevcut grace ve varsa expiry gecerliyken Pro erisimi verir. Gecmis expiry, gecmis grace, gelecekteki son kontrol veya gecersiz durum Community'ye duser. Bos expiry eski suresiz lisans davranisini korur; yeni grace suresi verilmez. Mevcut lisans yenileme akislari kullanilir. HTTP 401/403, API cevabi govdesindeki hak iddialarindan bagimsiz olarak yetki reddi sayilir; 5xx baglanti hatasi akisi korunur. Ana pencere yerel etkin durumu 15 saniyede bir kontrol eder, degisince rozeti ve yetki gorunumunu yeniler; bu timer yeni sunucu istegi gondermez. Bu yerel durum degerlendirmesi imzali telease.v1 dogrulamasi veya sunucu yetkilendirmesinin yerini almaz.
+
+`DesktopRuntimeServices` mevcut tek parametreli constructor'i korur; istege bagli `PaidFeatureAuthorizationService` public portu eklenir. Varsayilan port tum paid istekleri reddeder; gercek authority ancak trusted private dagitimdan enjekte edilir. Port fresh karar icin I/O yapabileceginden EDT disinda cagrilir, pozitif karar cache edilmez. Mevcut Community license UI, update policy ve ZIP yetenekleri degismez. Tek EXE isim degisikligi, private modul kurulumu, GUI identity/session baglama ve Windows migration bu adayda yapilmaz. Mevcut Community arsiv yetenekleri ve public runtime bootstrap korunur.
+
 ## Format Destek Durumu
 
 | Format | Listele | Cikar | Test | Ekle | Sil | Rename | Edit Save-Back |
@@ -106,3 +112,13 @@ Yeni ZIP olusturma kaynak/hedef cakismasini ve kaynak klasoru icinde hedefi redd
 ### ZIP mutation local/central consistency (gelistirme adayi)
 
 Mevcut ZIP degistirme islemleri ve staged cikti icin central inventory ile local stream isim, method, CRC, compressed/uncompressed boyut ve entry sayisi eslesmesi zorunludur. Tekrar eden normalize isimler reddedilir. Tarama mevcut extraction budget ile sinirlidir; yeni staged icerik de bu limitlerden gecmelidir. Bu on kontrol ve son kontrol ek okuma/decompression maliyeti getirir. ZIP yapisinin tum offset/overlap ve trailing-data semantigini veya eszamanli dis dosya degisikliklerini tamamen dogrulamaz. Bozuk/uyumsuz arsivlerde mevcut dosya degistirilmez.
+
+### Update indirme yetki kontrolu
+
+Guncelleme teklifi kalici paid yetki degildir. Paket indirmeden once mevcut source policy yeniden cozulur; manifest kanali artik izinli degilse indirme baslamaz ve kullanici yeniden kontrol eder. Community config icindeki `priority` degeri stable fallback uretir; public beta gibi diger kanallar korunur. Bu aday manifestin sunucu tarafinda imzalanmasini veya indirme endpoint'inde kimlik dogrulamasini saglamaz; ticari dosya erisimi sunucu tarafinda da uygulanmalidir. Mevcut HTTPS, paket boyutu ve SHA-256 kontrolleri degismez.
+
+Guncelleme dosyalari benzersiz gecici dosyada SHA-256/boyut kontrolunden sonra atomik olarak hedefe alinir. Atomik move desteklenmezse mevcut hedef korunarak islem reddedilir. Manifest dosya adi tek guvenli basename'e indirgenir. Repository varsayilan userdata yolu degismez; izole entegrasyon testi icin explicit dizin constructor'i eklenir. Eszamanli filesystem degisiklikleri, ust dizin junction'lari ve sunucu imzasi ayri guvenlik sinirlaridir.
+
+### Birlesik desktop adayi
+
+Kaynaklar: ZIP PR #14 `ecff232095897948527f04d3fdd8d3dfbc538e94`, Explorer PR #7 `2862633d85a3ee0fc330b45b5923a57cd0dbb74a`, lisans/update PR #15 `a571c63ee75c072f453c2ae878ed4200c23e7b03`. Bu bir release degildir. Explorer `createZipNew` tamamlanan staging dosyasini mevcut no-replace move sozlesmesi ile yayinlar; hedef varsa reddeder. UI'nin mevcut `createZip` atomic replace sozlesmesi korunur. No-replace move icin provider seviyesinde atomiklik veya eszamanli dis yazar yarisi garantisi iddia edilmez. Symlink ve ozel dosya kaynaklari reddedilir. TurkuazInstaller ve Pro pin henuz bu adaya dahil degildir.
