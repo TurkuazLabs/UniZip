@@ -20,6 +20,7 @@ import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -199,6 +200,88 @@ final class ArchiveExtractionSecurityTest {
             assertFalse(files.anyMatch(path -> path.getFileName().toString()
                     .startsWith(".unizip-create-")));
         }
+    }
+
+    @Test
+    void invalidArchiveCannotBeSilentlyReplaced() throws Exception {
+        Path archive = temp.resolve("invalid.zip");
+        Files.writeString(archive, "not a zip");
+        Path source = temp.resolve("new.txt");
+        Files.writeString(source, "new");
+        JavaZipTool tool = limitedTool(10, 32, 64);
+        byte[] original = Files.readAllBytes(archive);
+        assertThrows(IOException.class, () -> tool.addToZip(archive, List.of(source), true));
+        assertThrows(IOException.class, () -> tool.deleteEntries(archive, List.of("old.txt")));
+        assertArrayEquals(original, Files.readAllBytes(archive));
+    }
+
+    @Test
+    void missingOverwriteSourcePreservesArchive() throws Exception {
+        Path archive = zipWithEntry("existing.txt", "original");
+        byte[] original = Files.readAllBytes(archive);
+        assertThrows(IOException.class, () -> limitedTool(10, 32, 64).addToZip(
+                archive, List.of(temp.resolve("existing.txt")), true));
+        assertArrayEquals(original, Files.readAllBytes(archive));
+    }
+
+    @Test
+    void emptyOverwriteDirectoryPreservesArchive() throws Exception {
+        Path archive = zipWithEntry("folder/existing.txt", "original");
+        Path folder = Files.createDirectory(temp.resolve("folder"));
+        byte[] original = Files.readAllBytes(archive);
+        assertThrows(IOException.class, () -> limitedTool(10, 32, 64).addToZip(
+                archive, List.of(folder), true));
+        assertArrayEquals(original, Files.readAllBytes(archive));
+    }
+
+    @Test
+    void addRejectsArchiveAsInputAndContainingDirectory() throws Exception {
+        Path archive = zipWithEntry("existing.txt", "original");
+        byte[] original = Files.readAllBytes(archive);
+        JavaZipTool tool = limitedTool(10, 32, 64);
+        assertThrows(IOException.class, () -> tool.addToZip(archive, List.of(archive), false));
+        assertThrows(IOException.class, () -> tool.addToZip(archive, List.of(temp), false));
+        assertArrayEquals(original, Files.readAllBytes(archive));
+    }
+
+    @Test
+    void deleteAndReplaceRespectDiscardBudget() throws Exception {
+        Path archive = zipWithEntries("large.txt", "123456789", "small.txt", "ok");
+        Path source = temp.resolve("replacement.txt");
+        Files.writeString(source, "new");
+        byte[] original = Files.readAllBytes(archive);
+        JavaZipTool tool = limitedTool(10, 8, 16);
+        assertThrows(IOException.class, () -> tool.deleteEntries(archive, List.of("large.txt")));
+        assertArrayEquals(original, Files.readAllBytes(archive));
+        assertThrows(IOException.class, () -> tool.replaceEntryFromFile(archive, "large.txt", source));
+        assertArrayEquals(original, Files.readAllBytes(archive));
+        assertThrows(IOException.class, () -> tool.renameEntry(archive, "small.txt", "new.txt"));
+        assertArrayEquals(original, Files.readAllBytes(archive));
+    }
+
+    @Test
+    void deleteMissingEntryLeavesArchiveBytesUnchanged() throws Exception {
+        Path archive = zipWithEntry("existing.txt", "original");
+        byte[] original = Files.readAllBytes(archive);
+        assertEquals(0, limitedTool(10, 32, 64).deleteEntries(archive, List.of("missing.txt")));
+        assertArrayEquals(original, Files.readAllBytes(archive));
+    }
+
+    @Test
+    void mutationRoundTripRetainsOtherEntries() throws Exception {
+        Path archive = zipWithEntries("keep.txt", "keep", "old.txt", "old");
+        Path source = temp.resolve("new.txt");
+        Files.writeString(source, "new");
+        JavaZipTool tool = limitedTool(10, 32, 64);
+        assertEquals(1, tool.addToZip(archive, List.of(source), false));
+        assertEquals(1, tool.replaceEntryFromFile(archive, "old.txt", source));
+        assertEquals(1, tool.renameEntry(archive, "old.txt", "renamed.txt"));
+        assertEquals(1, tool.deleteEntries(archive, List.of("new.txt")));
+        assertEquals("new", new String(tool.readEntryBytes(archive, "renamed.txt", 32),
+                StandardCharsets.UTF_8));
+        assertEquals("keep", new String(tool.readEntryBytes(archive, "keep.txt", 32),
+                StandardCharsets.UTF_8));
+        assertEquals(2, tool.listEntries(archive).size());
     }
 
     private JavaZipTool limitedTool(int entries, long entryBytes, long totalBytes) {

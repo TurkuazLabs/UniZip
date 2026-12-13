@@ -92,7 +92,7 @@ UniZip, OpenCart 3.x Turkuaz Entitlement API ile email/sifre girisi yapar. Sifre
 
 Bu dal, mevcut ZIP motorunda listeleme, test, onizleme, secili cikarma ve export sirasinda okunan/atlanan girdileri ayni kaynak limitlerine dahil eder. Varsayilan limitler degismez: 100.000 girdi, girdi basina 1 GiB ve islem basina 4 GiB acilan veri. Limitler nedeniyle bir islem durabilir; daha once basariyla cikarilan dosyalar otomatik geri alinmaz.
 
-Yeni ZIP olusturma kaynak/hedef cakismasini ve kaynak klasoru icinde hedefi reddeder; ayni hedef klasorunde gecici dosya kullanir ve yalniz tamamlanan ZIP'i atomik tasir. Atomik tasimayi desteklemeyen dosya sistemi icin guvensiz fallback yoktur. Bu degisiklikler mevcut surumun yayinlandigi veya tum ZIP mutasyonlarinin guvenli oldugu iddiasi degildir.
+Yeni ZIP olusturma kaynak/hedef cakismasini ve kaynak klasoru icinde hedefi reddeder; ayni hedef klasorunde gecici dosya kullanir ve yalniz tamamlanan ZIP'i atomik tasir. Atomik tasimayi desteklemeyen dosya sistemi icin guvensiz fallback yoktur. Mevcut ZIP ekleme, silme, yeniden adlandirma ve dosya guncelleme islemleri de gecici arsivi atomik tasir; merkezi dizin ve okuma limitleri kontrol edilir. Eksik kaynak, kendi arsivini ekleme ve bos klasorle overwrite reddedilir. Kayit bulunmayan silme orijinal baytlari korur. Bu koruma tam metadata korumasi, eszamanli dis yazarlara karsi kilit veya butun arsiv icin tam transaction iddiasi degildir. Gelistirme adayi yayinlanmamistir.
 
 ## Format Destek Durumu
 

@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/tools/JavaZi
 Amac: ZIP motoru listeleme, okuma, cikarma ve yazma
 Modul - Java
 Version: 0.3.1
-Aciklama: Bounded ZIP stream reads ve veri korumali yeni arsiv olusturma
+Aciklama: Bounded ZIP stream reads ve atomik arsiv yazma
 Bagimli Oldugu Katman: Tool
 */
 package com.unizip.desktop.tools;
@@ -28,6 +28,7 @@ import java.util.Set;
 import java.util.HashSet;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 public final class JavaZipTool {
@@ -239,15 +240,18 @@ public final class JavaZipTool {
         }
 
         Set<String> conflicts = new HashSet<>();
+        ExtractionBudget budget = new ExtractionBudget(extractionLimits);
         try (ZipInputStream zipInputStream = new ZipInputStream(new BufferedInputStream(Files.newInputStream(zipFile)))) {
             ZipEntry entry;
             while ((entry = zipInputStream.getNextEntry()) != null) {
+                budget.onEntry();
                 String entryName = normalizeEntryName(entry.getName());
                 for (String requestedName : requestedNames) {
                     if (entryName.equals(requestedName) || entryName.startsWith(requestedName + "/")) {
                         conflicts.add(requestedName);
                     }
                 }
+                budget.discard(zipInputStream);
                 zipInputStream.closeEntry();
             }
         }
@@ -259,6 +263,10 @@ public final class JavaZipTool {
             return 0;
         }
 
+        validateMutableArchive(zipFile);
+        for (Path inputPath : inputPaths) {
+            validateAddSource(zipFile, inputPath);
+        }
         Path parentDirectory = zipFile.getParent();
         if (parentDirectory == null) {
             parentDirectory = Path.of(".");
@@ -276,11 +284,14 @@ public final class JavaZipTool {
                 copyExistingEntries(zipInputStream, zipOutputStream, usedEntryNames, requestedRootNames, overwriteExisting);
 
                 for (Path inputPath : inputPaths) {
-                    if (inputPath == null || !Files.exists(inputPath)) {
-                        continue;
-                    }
+                    validateAddSource(zipFile, inputPath);
                     if (Files.isDirectory(inputPath)) {
-                        addedCount += addDirectoryWithUniqueNames(zipOutputStream, inputPath, inputPath.getFileName(), usedEntryNames, overwriteExisting);
+                        int directoryCount = addDirectoryWithUniqueNames(zipOutputStream, inputPath,
+                                inputPath.getFileName(), usedEntryNames, overwriteExisting);
+                        if (overwriteExisting && directoryCount == 0) {
+                            throw new IOException("Bos klasor mevcut ZIP girdilerinin uzerine yazilamaz");
+                        }
+                        addedCount += directoryCount;
                     } else if (Files.isRegularFile(inputPath)) {
                         addFileWithRequestedName(zipOutputStream, inputPath, inputPath.getFileName(), usedEntryNames, overwriteExisting);
                         addedCount++;
@@ -288,11 +299,12 @@ public final class JavaZipTool {
                 }
             }
 
-            Files.move(temporaryZip, zipFile, StandardCopyOption.REPLACE_EXISTING);
+            if (addedCount > 0) {
+                commitArchiveMutation(temporaryZip, zipFile);
+            }
             return addedCount;
-        } catch (IOException | RuntimeException exception) {
+        } finally {
             Files.deleteIfExists(temporaryZip);
-            throw exception;
         }
     }
 
@@ -304,18 +316,20 @@ public final class JavaZipTool {
             boolean overwriteExisting
     ) throws IOException {
         ZipEntry entry;
-        byte[] buffer = new byte[8192];
+        ExtractionBudget budget = new ExtractionBudget(extractionLimits);
+        Set<String> seen = new HashSet<>();
 
         while ((entry = zipInputStream.getNextEntry()) != null) {
+            budget.onEntry();
             String entryName = normalizeEntryName(entry.getName());
             safeExtractTool.resolveSafeTarget(Path.of(".").toAbsolutePath().normalize(), entryName);
 
-            if (overwriteExisting && conflictsWithRequestedRoot(entryName, requestedRootNames)) {
-                zipInputStream.closeEntry();
-                continue;
+            if (!seen.add(entryName)) {
+                throw new IOException("Tekrar eden ZIP girdisi: " + entryName);
             }
 
-            if (usedEntryNames.contains(entryName)) {
+            if (overwriteExisting && conflictsWithRequestedRoot(entryName, requestedRootNames)) {
+                budget.discard(zipInputStream);
                 zipInputStream.closeEntry();
                 continue;
             }
@@ -324,10 +338,7 @@ public final class JavaZipTool {
             copiedEntry.setTime(entry.getTime());
             zipOutputStream.putNextEntry(copiedEntry);
 
-            int read;
-            while ((read = zipInputStream.read(buffer)) >= 0) {
-                zipOutputStream.write(buffer, 0, read);
-            }
+            budget.copy(zipInputStream, zipOutputStream);
 
             zipOutputStream.closeEntry();
             zipInputStream.closeEntry();
@@ -344,8 +355,14 @@ public final class JavaZipTool {
     ) throws IOException {
         int[] count = {0};
         try (var stream = Files.walk(sourceDirectory)) {
-            stream.filter(Files::isRegularFile).forEach(path -> {
+            stream.forEach(path -> {
                 try {
+                    if (Files.isSymbolicLink(path)) {
+                        throw new IOException("ZIP eklenecek kaynak sembolik baglanti: " + path);
+                    }
+                    if (!Files.isRegularFile(path)) {
+                        return;
+                    }
                     Path relative = sourceDirectory.relativize(path);
                     Path entryName = zipRoot.resolve(relative);
                     addFileWithRequestedName(zipOutputStream, path, entryName, usedEntryNames, overwriteExisting);
@@ -516,6 +533,7 @@ public final class JavaZipTool {
         String normalizedTargetName = normalizeEntryName(entryName);
         safeExtractTool.resolveSafeTarget(Path.of(".").toAbsolutePath().normalize(), normalizedTargetName);
 
+        validateMutableArchive(zipFile);
         Path parentDirectory = zipFile.getParent();
         if (parentDirectory == null) {
             parentDirectory = Path.of(".");
@@ -529,12 +547,14 @@ public final class JavaZipTool {
                     ZipOutputStream zipOutputStream = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(temporaryZip)))
             ) {
                 ZipEntry entry;
-                byte[] buffer = new byte[8192];
+                ExtractionBudget budget = new ExtractionBudget(extractionLimits);
                 while ((entry = zipInputStream.getNextEntry()) != null) {
+                    budget.onEntry();
                     String currentName = normalizeEntryName(entry.getName());
                     safeExtractTool.resolveSafeTarget(Path.of(".").toAbsolutePath().normalize(), currentName);
 
                     if (currentName.equals(normalizedTargetName)) {
+                        budget.discard(zipInputStream);
                         ZipEntry updatedEntry = new ZipEntry(normalizedTargetName);
                         updatedEntry.setTime(System.currentTimeMillis());
                         zipOutputStream.putNextEntry(updatedEntry);
@@ -551,10 +571,7 @@ public final class JavaZipTool {
                     copiedEntry.setTime(entry.getTime());
                     zipOutputStream.putNextEntry(copiedEntry);
 
-                    int read;
-                    while ((read = zipInputStream.read(buffer)) >= 0) {
-                        zipOutputStream.write(buffer, 0, read);
-                    }
+                    budget.copy(zipInputStream, zipOutputStream);
 
                     zipOutputStream.closeEntry();
                     zipInputStream.closeEntry();
@@ -565,11 +582,10 @@ public final class JavaZipTool {
                 throw new IOException("Guncellenecek ZIP girdisi bulunamadi: " + entryName);
             }
 
-            Files.move(temporaryZip, zipFile, StandardCopyOption.REPLACE_EXISTING);
+            commitArchiveMutation(temporaryZip, zipFile);
             return replacedCount;
-        } catch (IOException | RuntimeException exception) {
+        } finally {
             Files.deleteIfExists(temporaryZip);
-            throw exception;
         }
     }
 
@@ -583,6 +599,7 @@ public final class JavaZipTool {
         if (normalizedOldName.equals(normalizedNewName)) {
             return 0;
         }
+        validateMutableArchive(zipFile);
         if (entryExists(zipFile, normalizedNewName)) {
             throw new IOException("Hedef isim ZIP icinde zaten var: " + normalizedNewName);
         }
@@ -600,8 +617,9 @@ public final class JavaZipTool {
                     ZipOutputStream zipOutputStream = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(temporaryZip)))
             ) {
                 ZipEntry entry;
-                byte[] buffer = new byte[8192];
+                ExtractionBudget budget = new ExtractionBudget(extractionLimits);
                 while ((entry = zipInputStream.getNextEntry()) != null) {
+                    budget.onEntry();
                     String currentName = normalizeEntryName(entry.getName());
                     safeExtractTool.resolveSafeTarget(Path.of(".").toAbsolutePath().normalize(), currentName);
 
@@ -610,10 +628,7 @@ public final class JavaZipTool {
                     copiedEntry.setTime(entry.getTime());
                     zipOutputStream.putNextEntry(copiedEntry);
 
-                    int read;
-                    while ((read = zipInputStream.read(buffer)) >= 0) {
-                        zipOutputStream.write(buffer, 0, read);
-                    }
+                    budget.copy(zipInputStream, zipOutputStream);
 
                     zipOutputStream.closeEntry();
                     zipInputStream.closeEntry();
@@ -627,21 +642,23 @@ public final class JavaZipTool {
                 throw new IOException("Yeniden adlandirilacak ZIP girdisi bulunamadi: " + oldEntryName);
             }
 
-            Files.move(temporaryZip, zipFile, StandardCopyOption.REPLACE_EXISTING);
+            commitArchiveMutation(temporaryZip, zipFile);
             return renamedCount;
-        } catch (IOException | RuntimeException exception) {
+        } finally {
             Files.deleteIfExists(temporaryZip);
-            throw exception;
         }
     }
 
     private boolean entryExists(Path zipFile, String targetEntryName) throws IOException {
         String normalizedTarget = normalizeEntryName(targetEntryName);
         String normalizedTargetFolder = normalizedTarget.endsWith("/") ? normalizedTarget : normalizedTarget + "/";
+        ExtractionBudget budget = new ExtractionBudget(extractionLimits);
         try (ZipInputStream zipInputStream = new ZipInputStream(new BufferedInputStream(Files.newInputStream(zipFile)))) {
             ZipEntry entry;
             while ((entry = zipInputStream.getNextEntry()) != null) {
+                budget.onEntry();
                 String currentName = normalizeEntryName(entry.getName());
+                budget.discard(zipInputStream);
                 zipInputStream.closeEntry();
                 if (currentName.equals(normalizedTarget)) {
                     return true;
@@ -683,6 +700,7 @@ public final class JavaZipTool {
             }
         }
 
+        validateMutableArchive(zipFile);
         Path parentDirectory = zipFile.getParent();
         if (parentDirectory == null) {
             parentDirectory = Path.of(".");
@@ -696,12 +714,14 @@ public final class JavaZipTool {
                     ZipOutputStream zipOutputStream = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(temporaryZip)))
             ) {
                 ZipEntry entry;
-                byte[] buffer = new byte[8192];
+                ExtractionBudget budget = new ExtractionBudget(extractionLimits);
                 while ((entry = zipInputStream.getNextEntry()) != null) {
+                    budget.onEntry();
                     String entryName = normalizeEntryName(entry.getName());
                     safeExtractTool.resolveSafeTarget(Path.of(".").toAbsolutePath().normalize(), entryName);
 
                     if (shouldDeleteEntry(entryName, normalizedDeleteNames)) {
+                        budget.discard(zipInputStream);
                         deletedCount++;
                         zipInputStream.closeEntry();
                         continue;
@@ -711,22 +731,55 @@ public final class JavaZipTool {
                     copiedEntry.setTime(entry.getTime());
                     zipOutputStream.putNextEntry(copiedEntry);
 
-                    int read;
-                    while ((read = zipInputStream.read(buffer)) >= 0) {
-                        zipOutputStream.write(buffer, 0, read);
-                    }
+                    budget.copy(zipInputStream, zipOutputStream);
 
                     zipOutputStream.closeEntry();
                     zipInputStream.closeEntry();
                 }
             }
 
-            Files.move(temporaryZip, zipFile, StandardCopyOption.REPLACE_EXISTING);
+            if (deletedCount > 0) {
+                commitArchiveMutation(temporaryZip, zipFile);
+            }
             return deletedCount;
-        } catch (IOException | RuntimeException exception) {
+        } finally {
             Files.deleteIfExists(temporaryZip);
-            throw exception;
         }
+    }
+
+    private void validateMutableArchive(Path archive) throws IOException {
+        if (Files.isSymbolicLink(archive) || !Files.isRegularFile(archive)) {
+            throw new IOException("ZIP degistirme hedefi normal dosya olmali");
+        }
+        // ZipInputStream alone treats some invalid inputs as empty archives.
+        try (ZipFile zip = new ZipFile(archive.toFile())) {
+            if (zip.size() > extractionLimits.maxEntries()) {
+                throw new IOException("ZIP kayit sayisi guvenlik limitini asti");
+            }
+        }
+    }
+
+    private void validateAddSource(Path archive, Path source) throws IOException {
+        if (source == null || source.getFileName() == null || Files.isSymbolicLink(source)
+                || (!Files.isRegularFile(source) && !Files.isDirectory(source))) {
+            throw new IOException("ZIP eklenecek kaynak bulunamadi veya desteklenmiyor");
+        }
+        Path archiveReal = archive.toRealPath();
+        Path sourceReal = source.toRealPath();
+        if (Files.isSameFile(archiveReal, sourceReal)
+                || (Files.isDirectory(sourceReal) && archiveReal.startsWith(sourceReal))) {
+            throw new IOException("ZIP kendi kaynagina eklenemez");
+        }
+    }
+
+    private void commitArchiveMutation(Path staged, Path archive) throws IOException {
+        // Validate the finished central directory before replacing the original.
+        validateMutableArchive(staged);
+        if (Files.isSymbolicLink(archive) || !Files.isRegularFile(archive)) {
+            throw new IOException("ZIP degistirme hedefi artik normal dosya degil");
+        }
+        Files.move(staged, archive, StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING);
     }
 
     private boolean shouldDeleteEntry(String entryName, Set<String> normalizedDeleteNames) {
