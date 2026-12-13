@@ -836,6 +836,18 @@ public final class JavaZipTool {
     }
 
     public int createZip(Path inputPath, Path outputZip) throws IOException {
+        return createZip(inputPath, outputZip, true);
+    }
+
+    public int createZipNew(Path inputPath, Path outputZip) throws IOException {
+        return createZip(inputPath, outputZip, false);
+    }
+
+    private int createZip(Path inputPath, Path outputZip, boolean replaceExisting) throws IOException {
+        if (Files.isSymbolicLink(inputPath)
+                || (!Files.isRegularFile(inputPath) && !Files.isDirectory(inputPath))) {
+            throw new IOException("ZIP kaynagi normal dosya veya klasor olmali");
+        }
         Path source = inputPath.toRealPath();
         Path target = outputZip.toAbsolutePath().normalize();
         if (target.getParent() == null || inputPath.getFileName() == null) {
@@ -844,6 +856,9 @@ public final class JavaZipTool {
         Path sourceName = inputPath.getFileName();
         Path parent = target.getParent().toRealPath();
         target = parent.resolve(target.getFileName());
+        if (!replaceExisting && Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            throw new java.nio.file.FileAlreadyExistsException(target.toString());
+        }
 
         // Staging inside the source tree would include the archive in itself.
         if (Files.isSymbolicLink(target)
@@ -864,9 +879,14 @@ public final class JavaZipTool {
                     count = 1;
                 }
             }
-            // No non-atomic fallback: preserve the original on unsupported filesystems.
-            Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
+            if (replaceExisting) {
+                Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } else {
+                // Preserve Explorer's existing no-replace move contract.
+                // ATOMIC_MOVE alone does not guarantee no replacement.
+                Files.move(staged, target);
+            }
             return count;
         } finally {
             Files.deleteIfExists(staged);
@@ -876,8 +896,17 @@ public final class JavaZipTool {
     private int addDirectory(ZipOutputStream zipOutputStream, Path sourceDirectory, Path zipRoot) throws IOException {
         int[] count = {0};
         try (var stream = Files.walk(sourceDirectory)) {
-            stream.filter(Files::isRegularFile).forEach(path -> {
+            stream.forEach(path -> {
                 try {
+                    if (Files.isSymbolicLink(path)) {
+                        throw new IOException("ZIP kaynaginda sembolik baglanti desteklenmiyor");
+                    }
+                    if (Files.isDirectory(path)) {
+                        return;
+                    }
+                    if (!Files.isRegularFile(path)) {
+                        throw new IOException("ZIP kaynaginda desteklenmeyen dosya tipi");
+                    }
                     Path relative = sourceDirectory.relativize(path);
                     Path entryName = zipRoot.resolve(relative);
                     addFile(zipOutputStream, path, entryName);

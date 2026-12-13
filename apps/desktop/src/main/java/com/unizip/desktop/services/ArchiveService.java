@@ -1,11 +1,10 @@
 /*
-# 📄 Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/services/ArchiveService.java
-# 📌 Amac: Arsiv listeleme, cikarma ve olusturma is kurallarini yonetmek
-# 📌 Modul - FileType
-# Version: 0.1.57
-# Aciklama: ZIP servis akisi, detayli test raporu, extract, editor ve rename entegrasyonu
-
-Bagimli Oldugu Katman: Service
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/services/ArchiveService.java
+Amac: Arsiv islemlerini mevcut motor ve servislerle yonetmek
+Modul - Java
+Version: 0.3.1
+Aciklama: UI replace ve Explorer no-replace creation
+Bagimli Oldugu Katman: Service | Tool | Model
 */
 package com.unizip.desktop.services;
 
@@ -232,12 +231,21 @@ public final class ArchiveService {
     }
 
     public ArchiveOperationResult createZip(Path inputPath, Path outputZip) throws Exception {
+        return createZip(inputPath, outputZip, true);
+    }
+
+    public ArchiveOperationResult createZipNew(Path inputPath, Path outputZip) throws Exception {
+        return createZip(inputPath, outputZip, false);
+    }
+
+    private ArchiveOperationResult createZip(Path inputPath, Path outputZip, boolean replaceExisting) throws Exception {
         if (!fileSystemTool.exists(inputPath)) {
             throw new IllegalArgumentException("Girdi yolu bulunamadi: " + inputPath);
         }
         fileSystemTool.createParentDirectories(outputZip);
         logService.info("ZIP olusturma basladi: " + outputZip);
-        int count = javaZipTool.createZip(inputPath, outputZip);
+        int count = replaceExisting ? javaZipTool.createZip(inputPath, outputZip)
+                : javaZipTool.createZipNew(inputPath, outputZip);
         String message = "ZIP olusturma tamamlandi. Dosya sayisi: " + count;
         logService.info(message);
         return new ArchiveOperationResult(true, message, count);
