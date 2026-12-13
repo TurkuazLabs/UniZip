@@ -1,9 +1,11 @@
-# 📄 Dosya Yolu: apps/desktop/README.md
-# 📌 Amac: UniZip Community projesinin kurulum, test, lisans ve guncelleme bilgisini vermek
-# 📌 Modul - FileType
-# Version: 0.2.0
-# Aciklama: Java 21 Maven tabanli ZIP yoneticisi community gelistirme paketi
-Bagimli Oldugu Katman: Controller | Service | Repo/Model | Tool | View | Language | Config
+<!--
+Dosya Yolu: REPO_ROOT/apps/desktop/README.md
+Amac: Desktop kurulum, test, lisans ve guncelleme bilgisi
+Modul - Markdown
+Version: 0.3.1
+Aciklama: Java 21 desktop gelistirme ve ZIP davranisi
+Bagimli Oldugu Katman: Documentation
+-->
 
 # UniZip Community v0.3.1
 
@@ -85,6 +87,12 @@ scripts\run-ci-local.bat
 ## Lisans
 
 UniZip, OpenCart 3.x Turkuaz Entitlement API ile email/sifre girisi yapar. Sifre saklanmaz; token ve cihaz bilgisi `userdata/license.yml` icinde tutulur.
+
+## ZIP guvenlik gelistirme adayi (yayinlanmadi)
+
+Bu dal, mevcut ZIP motorunda listeleme, test, onizleme, secili cikarma ve export sirasinda okunan/atlanan girdileri ayni kaynak limitlerine dahil eder. Varsayilan limitler degismez: 100.000 girdi, girdi basina 1 GiB ve islem basina 4 GiB acilan veri. Limitler nedeniyle bir islem durabilir; daha once basariyla cikarilan dosyalar otomatik geri alinmaz.
+
+Yeni ZIP olusturma kaynak/hedef cakismasini ve kaynak klasoru icinde hedefi reddeder; ayni hedef klasorunde gecici dosya kullanir ve yalniz tamamlanan ZIP'i atomik tasir. Atomik tasimayi desteklemeyen dosya sistemi icin guvensiz fallback yoktur. Bu degisiklikler mevcut surumun yayinlandigi veya tum ZIP mutasyonlarinin guvenli oldugu iddiasi degildir.
 
 ## Format Destek Durumu
 
