@@ -106,3 +106,5 @@ Community runtime, saklanan edition ile etkin edition'i ayirir. Pro ACTIVE/OFFLI
 ### Update indirme yetki kontrolu
 
 Guncelleme teklifi kalici paid yetki degildir. Paket indirmeden once mevcut source policy yeniden cozulur; manifest kanali artik izinli degilse indirme baslamaz ve kullanici yeniden kontrol eder. Community config icindeki `priority` degeri stable fallback uretir; public beta gibi diger kanallar korunur. Bu aday manifestin sunucu tarafinda imzalanmasini veya indirme endpoint'inde kimlik dogrulamasini saglamaz; ticari dosya erisimi sunucu tarafinda da uygulanmalidir. Mevcut HTTPS, paket boyutu ve SHA-256 kontrolleri degismez.
+
+Guncelleme dosyalari benzersiz gecici dosyada SHA-256/boyut kontrolunden sonra atomik olarak hedefe alinir. Atomik move desteklenmezse mevcut hedef korunarak islem reddedilir. Manifest dosya adi tek guvenli basename'e indirgenir. Repository varsayilan userdata yolu degismez; izole entegrasyon testi icin explicit dizin constructor'i eklenir. Eszamanli filesystem degisiklikleri, ust dizin junction'lari ve sunucu imzasi ayri guvenlik sinirlaridir.

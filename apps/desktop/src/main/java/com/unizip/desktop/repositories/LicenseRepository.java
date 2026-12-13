@@ -1,10 +1,9 @@
 /*
-# 📄 Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/repositories/LicenseRepository.java
-# 📌 Amac: UniZip lisans durumunu yerel userdata klasorunde saklamak
-# 📌 Modul - FileType
-# Version: 0.1.61
-# Aciklama: Sifre saklamadan token, cihaz, edition ve son dogrulama bilgilerini license.yml icinde tutar
-
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/repositories/LicenseRepository.java
+Amac: Lisans durumunu saklamak
+Modul - Java
+Version: 0.3.1
+Aciklama: Mevcut userdata varsayilani ve acik dizin dependency injection
 Bagimli Oldugu Katman: Repo/Model | Config
 */
 package com.unizip.desktop.repositories;
@@ -25,7 +24,12 @@ public final class LicenseRepository {
     private final Path licensePath;
 
     public LicenseRepository() {
-        this.licensePath = Path.of("userdata", "license.yml");
+        this(Path.of("userdata"));
+    }
+
+    public LicenseRepository(Path userDataDirectory) {
+        this.licensePath = java.util.Objects.requireNonNull(userDataDirectory, "userDataDirectory")
+                .resolve("license.yml");
     }
 
     public Path licensePath() {

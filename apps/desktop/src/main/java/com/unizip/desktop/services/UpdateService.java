@@ -1,10 +1,10 @@
 /*
 Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/services/UpdateService.java
-Amac: Guncelleme kontrol ve indirme akisini yonetmek
+Amac: Guncelleme kontrol ve indirme
 Modul - Java
 Version: 0.3.1
-Aciklama: Indirme oncesi fresh channel karari ve mevcut paket dogrulamasi
-Bagimli Oldugu Katman: Service | Repo/Model | Tool | Config
+Aciklama: Fresh kanal karari, benzersiz staging ve atomik commit
+Bagimli Oldugu Katman: Service | Repo/Model | Tool
 */
 package com.unizip.desktop.services;
 
@@ -21,6 +21,7 @@ import com.unizip.desktop.tools.UpdateApiTool;
 import com.unizip.desktop.tools.VersionTool;
 
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
@@ -139,16 +140,21 @@ public final class UpdateService {
         manifest.validate();
         featureGateService.require(AppFeature.AUTO_UPDATE);
         requireDownloadChannel(updateSourcePolicyService, config, manifest);
-        Files.createDirectories(
-                updateRepository.downloadsDirectory());
-
-        Path target = updateRepository
-                .downloadsDirectory()
-                .resolve(manifest.fileName());
-        Path partial = target.resolveSibling(
-                target.getFileName() + ".part");
-
-        Files.deleteIfExists(partial);
+        Path directory = updateRepository.downloadsDirectory().toAbsolutePath().normalize();
+        String fileName = manifest.fileName();
+        Path target = directory.resolve(fileName).normalize();
+        if (!directory.equals(target.getParent())) {
+            throw new IllegalArgumentException("Güncelleme dosya adı geçersiz");
+        }
+        Files.createDirectories(directory);
+        if (Files.isSymbolicLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalStateException("Güncelleme dizini güvenli değil");
+        }
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+                && !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalStateException("Güncelleme hedefi normal dosya değil");
+        }
+        Path partial = Files.createTempFile(directory, ".unizip-update-", ".part");
 
         try {
             updateApiTool.download(
@@ -167,21 +173,14 @@ public final class UpdateService {
                         "Guncelleme SHA-256 dogrulamasi basarisiz");
             }
 
-            try {
-                return Files.move(
-                        partial,
-                        target,
-                        StandardCopyOption.REPLACE_EXISTING,
-                        StandardCopyOption.ATOMIC_MOVE);
-            } catch (Exception exception) {
-                return Files.move(
-                        partial,
-                        target,
-                        StandardCopyOption.REPLACE_EXISTING);
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+                    && !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IllegalStateException("Güncelleme hedefi değişti");
             }
-        } catch (Exception exception) {
+            return Files.move(partial, target,
+                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } finally {
             Files.deleteIfExists(partial);
-            throw exception;
         }
     }
 }
