@@ -1,9 +1,11 @@
-# 📄 Dosya Yolu: apps/desktop/README.md
-# 📌 Amac: UniZip Community projesinin kurulum, test, lisans ve guncelleme bilgisini vermek
-# 📌 Modul - FileType
-# Version: 0.2.0
-# Aciklama: Java 21 Maven tabanli ZIP yoneticisi community gelistirme paketi
-Bagimli Oldugu Katman: Controller | Service | Repo/Model | Tool | View | Language | Config
+<!--
+Dosya Yolu: REPO_ROOT/apps/desktop/README.md
+Amac: Desktop kurulum, test, lisans ve guncelleme bilgisi
+Modul - Markdown
+Version: 0.3.1
+Aciklama: Java 21 desktop gelistirme ve ZIP davranisi
+Bagimli Oldugu Katman: Documentation
+-->
 
 # UniZip Community v0.3.1
 
@@ -86,6 +88,12 @@ scripts\run-ci-local.bat
 
 UniZip, OpenCart 3.x Turkuaz Entitlement API ile email/sifre girisi yapar. Sifre saklanmaz; token ve cihaz bilgisi `userdata/license.yml` icinde tutulur.
 
+## ZIP guvenlik gelistirme adayi (yayinlanmadi)
+
+Bu dal, mevcut ZIP motorunda listeleme, test, onizleme, secili cikarma ve export sirasinda okunan/atlanan girdileri ayni kaynak limitlerine dahil eder. Varsayilan limitler degismez: 100.000 girdi, girdi basina 1 GiB ve islem basina 4 GiB acilan veri. Limitler nedeniyle bir islem durabilir; daha once basariyla cikarilan dosyalar otomatik geri alinmaz.
+
+Yeni ZIP olusturma kaynak/hedef cakismasini ve kaynak klasoru icinde hedefi reddeder; ayni hedef klasorunde gecici dosya kullanir ve yalniz tamamlanan ZIP'i atomik tasir. Atomik tasimayi desteklemeyen dosya sistemi icin guvensiz fallback yoktur. Mevcut ZIP ekleme, silme, yeniden adlandirma ve dosya guncelleme islemleri de gecici arsivi atomik tasir; merkezi dizin ve okuma limitleri kontrol edilir. Eksik kaynak, kendi arsivini ekleme ve bos klasorle overwrite reddedilir. Kayit bulunmayan silme orijinal baytlari korur. Bu koruma tam metadata korumasi, eszamanli dis yazarlara karsi kilit veya butun arsiv icin tam transaction iddiasi degildir. Gelistirme adayi yayinlanmamistir.
+
 ## Format Destek Durumu
 
 | Format | Listele | Cikar | Test | Ekle | Sil | Rename | Edit Save-Back |
@@ -94,3 +102,7 @@ UniZip, OpenCart 3.x Turkuaz Entitlement API ile email/sifre girisi yapar. Sifre
 | 7Z | Engine bekleniyor | Engine bekleniyor | Engine bekleniyor | Yok | Yok | Yok | Yok |
 | RAR | Engine bekleniyor | Engine bekleniyor | Engine bekleniyor | Yok | Yok | Yok | Yok |
 | TAR/GZ | Engine bekleniyor | Engine bekleniyor | Engine bekleniyor | Yok | Yok | Yok | Yok |
+
+### ZIP mutation local/central consistency (gelistirme adayi)
+
+Mevcut ZIP degistirme islemleri ve staged cikti icin central inventory ile local stream isim, method, CRC, compressed/uncompressed boyut ve entry sayisi eslesmesi zorunludur. Tekrar eden normalize isimler reddedilir. Tarama mevcut extraction budget ile sinirlidir; yeni staged icerik de bu limitlerden gecmelidir. Bu on kontrol ve son kontrol ek okuma/decompression maliyeti getirir. ZIP yapisinin tum offset/overlap ve trailing-data semantigini veya eszamanli dis dosya degisikliklerini tamamen dogrulamaz. Bozuk/uyumsuz arsivlerde mevcut dosya degistirilmez.
