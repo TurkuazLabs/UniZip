@@ -111,6 +111,10 @@ scripts/configure-dual-remotes.bat
 scripts/configure-dual-remotes.sh
 ```
 
+## TurkuazInstaller pilotu
+
+Birlesik desktop gelistirme adayinda `UniZip.exe` ve bundled Java 21 runtime, sabit TurkuazInstaller Community 0.2.23 ile imzasiz test Setup EXE olarak paketlenir. Mevcut portable dagitim korunur. Ayrintilar: [Pilot ve kabul sinirlari](docs/TURKUAZ_INSTALLER_PILOT.md).
+
 ## Surumler
 
 - UniZip Desktop: `0.3.1`
