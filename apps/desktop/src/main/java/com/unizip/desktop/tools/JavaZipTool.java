@@ -744,6 +744,10 @@ public final class JavaZipTool {
     public int createZip(Path inputPath, Path outputZip) throws IOException {
         Path source = inputPath.toRealPath();
         Path target = outputZip.toAbsolutePath().normalize();
+        if (target.getParent() == null || inputPath.getFileName() == null) {
+            throw new IOException("ZIP kaynak veya hedef dosya adi gecersiz");
+        }
+        Path sourceName = inputPath.getFileName();
         Path parent = target.getParent().toRealPath();
         target = parent.resolve(target.getFileName());
 
@@ -760,9 +764,9 @@ public final class JavaZipTool {
             try (ZipOutputStream zipOutputStream = new ZipOutputStream(
                     new BufferedOutputStream(Files.newOutputStream(staged)))) {
                 if (Files.isDirectory(source)) {
-                    count = addDirectory(zipOutputStream, source, source.getFileName());
+                    count = addDirectory(zipOutputStream, source, sourceName);
                 } else {
-                    addFile(zipOutputStream, source, source.getFileName());
+                    addFile(zipOutputStream, source, sourceName);
                     count = 1;
                 }
             }

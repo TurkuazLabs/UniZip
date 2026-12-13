@@ -183,6 +183,24 @@ final class ArchiveExtractionSecurityTest {
         }
     }
 
+    @Test
+    void createZipPreservesOutputWhenEntryNamesCollide() throws Exception {
+        // A backslash is a valid filename character on Unix, but normalizes to a ZIP slash.
+        assumeTrue(java.io.File.separatorChar == '/', "Unix filename semantics required");
+        Path source = Files.createDirectory(temp.resolve("source"));
+        Files.writeString(source.resolve("a\\b.txt"), "first");
+        Files.createDirectory(source.resolve("a"));
+        Files.writeString(source.resolve("a/b.txt"), "second");
+        Path target = temp.resolve("output.zip");
+        Files.writeString(target, "original");
+        assertThrows(IOException.class, () -> limitedTool(10, 32, 64).createZip(source, target));
+        assertEquals("original", Files.readString(target));
+        try (var files = Files.list(temp)) {
+            assertFalse(files.anyMatch(path -> path.getFileName().toString()
+                    .startsWith(".unizip-create-")));
+        }
+    }
+
     private JavaZipTool limitedTool(int entries, long entryBytes, long totalBytes) {
         return new JavaZipTool(new SafeExtractTool(),
                 new ArchiveExtractionLimits(entries, entryBytes, totalBytes));
