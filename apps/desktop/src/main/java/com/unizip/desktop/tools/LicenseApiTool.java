@@ -1,11 +1,10 @@
 /*
-# 📄 Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/tools/LicenseApiTool.java
-# 📌 Amac: Turkuaz Entitlement API ile HTTPS uzerinden haberlesmek
-# 📌 Modul - FileType
-# Version: 0.1.61
-# Aciklama: Login, validate ve logout isteklerini Java HttpClient ile gonderir; baglanti hatalarini ayri siniflandirir
-
-Bagimli Oldugu Katman: Tool
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/tools/LicenseApiTool.java
+Amac: Lisans API istek ve cevaplarini yonetmek
+Modul - Java
+Version: 0.3.1
+Aciklama: HTTP yetki reddi ile gecici baglanti hatasini ayirir
+Bagimli Oldugu Katman: Tool | Repo/Model
 */
 package com.unizip.desktop.tools;
 
@@ -91,13 +90,25 @@ public final class LicenseApiTool {
             Thread.currentThread().interrupt();
             throw new LicenseApiConnectionException("Lisans sunucusu istegi kesildi", exception);
         }
-        if (response.statusCode() >= 500) {
-            throw new LicenseApiConnectionException("Lisans sunucusu gecici hata verdi: HTTP " + response.statusCode());
+        return decodeResponse(response.statusCode(), response.body());
+    }
+
+    LicenseApiResponse decodeResponse(int statusCode, String body) throws LicenseApiConnectionException {
+        // An explicit authentication/authorization denial is authoritative, not an outage.
+        // Never trust entitlement claims from the body of a denied request.
+        if (statusCode == 401 || statusCode == 403) {
+            return new LicenseApiResponse(
+                    false, "HTTP_" + statusCode,
+                    "Lisans yetkisi reddedildi (HTTP " + statusCode + ")",
+                    "", "", "", LicenseEdition.COMMUNITY, LicenseStatus.INVALID, null, 7);
         }
-        if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw new IllegalStateException("License API HTTP " + response.statusCode());
+        if (statusCode >= 500) {
+            throw new LicenseApiConnectionException("Lisans sunucusu gecici hata verdi: HTTP " + statusCode);
         }
-        return parseResponse(response.body());
+        if (statusCode < 200 || statusCode >= 300) {
+            throw new IllegalStateException("License API HTTP " + statusCode);
+        }
+        return parseResponse(body);
     }
 
     private String actionUrl(String apiBaseUrl, String action) {

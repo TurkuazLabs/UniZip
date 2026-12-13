@@ -1,10 +1,9 @@
 /*
-# 📄 Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/models/LicenseState.java
-# 📌 Amac: UniZip lisans oturum durumunu saklamak
-# 📌 Modul - FileType
-# Version: 0.1.61
-# Aciklama: API adresi, token, cihaz, edition ve offline grace durumunu tek modelde toplar
-
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/models/LicenseState.java
+Amac: Lisans oturumu ve etkin edition durumunu tanimlamak
+Modul - Java
+Version: 0.3.1
+Aciklama: Mevcut cache semantigi, expiry ve offline grace degerlendirmesi
 Bagimli Oldugu Katman: Repo/Model
 */
 package com.unizip.desktop.models;
@@ -86,7 +85,26 @@ public final class LicenseState {
     public String message() { return message; }
 
     public boolean isProActive() {
-        return edition == LicenseEdition.PRO && status == LicenseStatus.ACTIVE;
+        return edition == LicenseEdition.PRO && effectiveStatus(Instant.now()) == LicenseStatus.ACTIVE;
+    }
+
+    public LicenseStatus effectiveStatus(Instant now) {
+        Instant checkedNow = java.util.Objects.requireNonNull(now, "now");
+        if (edition != LicenseEdition.PRO
+                || (status != LicenseStatus.ACTIVE && status != LicenseStatus.OFFLINE)) {
+            return status;
+        }
+        if (!hasToken() || lastCheckedAt == null || checkedNow.isBefore(lastCheckedAt)) {
+            return LicenseStatus.INVALID;
+        }
+        return isOfflineGraceValid(checkedNow) ? status : LicenseStatus.EXPIRED;
+    }
+
+    public LicenseEdition effectiveEdition(Instant now) {
+        LicenseStatus effective = effectiveStatus(now);
+        return edition == LicenseEdition.PRO
+                && (effective == LicenseStatus.ACTIVE || effective == LicenseStatus.OFFLINE)
+                ? LicenseEdition.PRO : LicenseEdition.COMMUNITY;
     }
 
     public boolean hasToken() {
@@ -106,11 +124,19 @@ public final class LicenseState {
     }
 
     public boolean isOfflineGraceValid(Instant now) {
-        if (!hasToken() || edition != LicenseEdition.PRO || lastCheckedAt == null) {
+        if (!hasToken() || edition != LicenseEdition.PRO || lastCheckedAt == null
+                || (status != LicenseStatus.ACTIVE && status != LicenseStatus.OFFLINE)) {
             return false;
         }
         Instant safeNow = now == null ? Instant.now() : now;
-        return !safeNow.isAfter(lastCheckedAt.plusSeconds((long) offlineGraceDays * 24L * 60L * 60L));
+        if (safeNow.isBefore(lastCheckedAt) || (expiresAt != null && !safeNow.isBefore(expiresAt))) {
+            return false;
+        }
+        try {
+            return !safeNow.isAfter(lastCheckedAt.plusSeconds((long) offlineGraceDays * 24L * 60L * 60L));
+        } catch (java.time.DateTimeException | ArithmeticException exception) {
+            return false;
+        }
     }
 
     private static String safe(String value, String fallback) {
