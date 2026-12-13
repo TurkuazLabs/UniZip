@@ -102,3 +102,7 @@ Yeni ZIP olusturma kaynak/hedef cakismasini ve kaynak klasoru icinde hedefi redd
 | 7Z | Engine bekleniyor | Engine bekleniyor | Engine bekleniyor | Yok | Yok | Yok | Yok |
 | RAR | Engine bekleniyor | Engine bekleniyor | Engine bekleniyor | Yok | Yok | Yok | Yok |
 | TAR/GZ | Engine bekleniyor | Engine bekleniyor | Engine bekleniyor | Yok | Yok | Yok | Yok |
+
+### ZIP mutation local/central consistency (gelistirme adayi)
+
+Mevcut ZIP degistirme islemleri ve staged cikti icin central inventory ile local stream isim, method, CRC, compressed/uncompressed boyut ve entry sayisi eslesmesi zorunludur. Tekrar eden normalize isimler reddedilir. Tarama mevcut extraction budget ile sinirlidir; yeni staged icerik de bu limitlerden gecmelidir. Bu on kontrol ve son kontrol ek okuma/decompression maliyeti getirir. ZIP yapisinin tum offset/overlap ve trailing-data semantigini veya eszamanli dis dosya degisikliklerini tamamen dogrulamaz. Bozuk/uyumsuz arsivlerde mevcut dosya degistirilmez.

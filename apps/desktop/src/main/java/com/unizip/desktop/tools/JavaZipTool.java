@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/tools/JavaZi
 Amac: ZIP motoru listeleme, okuma, cikarma ve yazma
 Modul - Java
 Version: 0.3.1
-Aciklama: Bounded ZIP stream reads ve atomik arsiv yazma
+Aciklama: Bounded ZIP reads, local/central tutarliligi ve atomik arsiv yazma
 Bagimli Oldugu Katman: Tool
 */
 package com.unizip.desktop.tools;
@@ -26,6 +26,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.HashSet;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipFile;
@@ -751,11 +753,50 @@ public final class JavaZipTool {
         if (Files.isSymbolicLink(archive) || !Files.isRegularFile(archive)) {
             throw new IOException("ZIP degistirme hedefi normal dosya olmali");
         }
-        // ZipInputStream alone treats some invalid inputs as empty archives.
+        // Mutations rewrite the local stream. Refuse to rewrite if the central
+        // inventory disagrees, including a stream that silently stops early.
+        Map<String, ZipEntry> remaining = new HashMap<>();
+        Set<String> normalizedNames = new HashSet<>();
         try (ZipFile zip = new ZipFile(archive.toFile())) {
             if (zip.size() > extractionLimits.maxEntries()) {
                 throw new IOException("ZIP kayit sayisi guvenlik limitini asti");
             }
+            var entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry central = entries.nextElement();
+                String normalized = normalizeEntryName(central.getName());
+                // Directory markers and a file with the same path are ambiguous.
+                String key = normalized.endsWith("/")
+                        ? normalized.substring(0, normalized.length() - 1) : normalized;
+                if (!normalizedNames.add(key)
+                        || remaining.putIfAbsent(central.getName(), central) != null) {
+                    throw new IOException("Belirsiz veya tekrar eden ZIP girdisi: " + normalized);
+                }
+            }
+        }
+
+        ExtractionBudget budget = new ExtractionBudget(extractionLimits);
+        try (ZipInputStream input = new ZipInputStream(
+                new BufferedInputStream(Files.newInputStream(archive)))) {
+            ZipEntry local;
+            while ((local = input.getNextEntry()) != null) {
+                budget.onEntry();
+                ZipEntry central = remaining.remove(local.getName());
+                if (central == null || central.getMethod() != local.getMethod()) {
+                    throw new IOException("ZIP yerel kayit ve merkez dizini uyusmuyor");
+                }
+                long bytes = budget.discard(input);
+                input.closeEntry();
+                // Data-descriptor entries only have final size and CRC after EOF.
+                if (central.getSize() != bytes || central.getSize() != local.getSize()
+                        || central.getCrc() != local.getCrc()
+                        || central.getCompressedSize() != local.getCompressedSize()) {
+                    throw new IOException("ZIP boyut veya CRC kayitlari uyusmuyor");
+                }
+            }
+        }
+        if (!remaining.isEmpty()) {
+            throw new IOException("ZIP merkez dizininde okunamayan yerel kayit var");
         }
     }
 
@@ -773,7 +814,7 @@ public final class JavaZipTool {
     }
 
     private void commitArchiveMutation(Path staged, Path archive) throws IOException {
-        // Validate the finished central directory before replacing the original.
+        // Validate the finished local stream and central inventory before replacing the original.
         validateMutableArchive(staged);
         if (Files.isSymbolicLink(archive) || !Files.isRegularFile(archive)) {
             throw new IOException("ZIP degistirme hedefi artik normal dosya degil");

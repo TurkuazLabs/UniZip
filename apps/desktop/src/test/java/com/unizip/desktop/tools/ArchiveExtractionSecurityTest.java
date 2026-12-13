@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/test/java/com/unizip/desktop/tools/Archiv
 Amac: ZIP kaynak limiti ve veri koruma regresyonlari
 Modul - Java
 Version: 0.3.1
-Aciklama: Skipped entry, preview, test ve atomik create davranisi
+Aciklama: Bounded reads, atomik create ve local/central mutation tutarliligi
 Bagimli Oldugu Katman: Tool | Config
 */
 package com.unizip.desktop.tools;
@@ -282,6 +282,86 @@ final class ArchiveExtractionSecurityTest {
         assertEquals("keep", new String(tool.readEntryBytes(archive, "keep.txt", 32),
                 StandardCharsets.UTF_8));
         assertEquals(2, tool.listEntries(archive).size());
+    }
+
+    @Test
+    void missingLocalSignatureCannotDiscardCentralEntries() throws Exception {
+        Path archive = zipWithEntries("keep.txt", "keep", "old.txt", "old");
+        byte[] damaged = Files.readAllBytes(archive);
+        damaged[0] = 0;
+        Files.write(archive, damaged);
+        assertMutationRejectedWithoutChange(archive);
+    }
+
+    @Test
+    void mismatchedCentralNameCannotRewriteArchive() throws Exception {
+        Path archive = zipWithEntry("old.txt", "original");
+        byte[] damaged = Files.readAllBytes(archive);
+        int central = centralHeaderOffset(damaged);
+        // Central header fixed portion is 46 bytes, followed by entry name.
+        damaged[central + 46] = (byte) 'x';
+        Files.write(archive, damaged);
+        assertMutationRejectedWithoutChange(archive);
+    }
+
+    @Test
+    void mismatchedCentralCrcCannotRewriteArchive() throws Exception {
+        Path archive = zipWithEntry("old.txt", "original");
+        byte[] damaged = Files.readAllBytes(archive);
+        int central = centralHeaderOffset(damaged);
+        // CRC32 starts at byte 16 of the central file header.
+        damaged[central + 16] ^= 1;
+        Files.write(archive, damaged);
+        assertMutationRejectedWithoutChange(archive);
+    }
+
+    @Test
+    void normalizedDuplicateCannotRewriteArchive() throws Exception {
+        Path archive = zipWithEntries("folder/old.txt", "one", "folder\\old.txt", "two");
+        assertMutationRejectedWithoutChange(archive);
+    }
+
+    @Test
+    void emptyZipRemainsValidMutationInput() throws Exception {
+        Path archive = zipWithEntries();
+        Path source = temp.resolve("new.txt");
+        Files.writeString(source, "new");
+        JavaZipTool tool = limitedTool(10, 32, 64);
+        assertEquals(1, tool.addToZip(archive, List.of(source), false));
+        assertEquals(1, tool.listEntries(archive).size());
+    }
+
+    @Test
+    void stagedMutationExceedingBudgetPreservesOriginal() throws Exception {
+        Path archive = zipWithEntry("keep.txt", "keep");
+        Path source = temp.resolve("new.txt");
+        Files.writeString(source, "123456789");
+        byte[] original = Files.readAllBytes(archive);
+        assertThrows(IOException.class, () -> limitedTool(10, 8, 16)
+                .addToZip(archive, List.of(source), false));
+        assertArrayEquals(original, Files.readAllBytes(archive));
+    }
+
+    private void assertMutationRejectedWithoutChange(Path archive) throws Exception {
+        Path source = temp.resolve("replacement.txt");
+        Files.writeString(source, "new");
+        JavaZipTool tool = limitedTool(10, 32, 64);
+        byte[] original = Files.readAllBytes(archive);
+        assertThrows(IOException.class, () -> tool.addToZip(archive, List.of(source), false));
+        assertThrows(IOException.class, () -> tool.deleteEntries(archive, List.of("old.txt")));
+        assertThrows(IOException.class, () -> tool.renameEntry(archive, "old.txt", "renamed.txt"));
+        assertThrows(IOException.class, () -> tool.replaceEntryFromFile(archive, "old.txt", source));
+        assertArrayEquals(original, Files.readAllBytes(archive));
+    }
+
+    private int centralHeaderOffset(byte[] bytes) {
+        for (int i = 0; i <= bytes.length - 46; i++) {
+            if (bytes[i] == 0x50 && bytes[i + 1] == 0x4b
+                    && bytes[i + 2] == 0x01 && bytes[i + 3] == 0x02) {
+                return i;
+            }
+        }
+        throw new AssertionError("Central header missing from fixture");
     }
 
     private JavaZipTool limitedTool(int entries, long entryBytes, long totalBytes) {
