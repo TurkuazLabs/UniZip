@@ -102,3 +102,7 @@ Community runtime, saklanan edition ile etkin edition'i ayirir. Pro ACTIVE/OFFLI
 | 7Z | Engine bekleniyor | Engine bekleniyor | Engine bekleniyor | Yok | Yok | Yok | Yok |
 | RAR | Engine bekleniyor | Engine bekleniyor | Engine bekleniyor | Yok | Yok | Yok | Yok |
 | TAR/GZ | Engine bekleniyor | Engine bekleniyor | Engine bekleniyor | Yok | Yok | Yok | Yok |
+
+### Update indirme yetki kontrolu
+
+Guncelleme teklifi kalici paid yetki degildir. Paket indirmeden once mevcut source policy yeniden cozulur; manifest kanali artik izinli degilse indirme baslamaz ve kullanici yeniden kontrol eder. Community config icindeki `priority` degeri stable fallback uretir; public beta gibi diger kanallar korunur. Bu aday manifestin sunucu tarafinda imzalanmasini veya indirme endpoint'inde kimlik dogrulamasini saglamaz; ticari dosya erisimi sunucu tarafinda da uygulanmalidir. Mevcut HTTPS, paket boyutu ve SHA-256 kontrolleri degismez.
