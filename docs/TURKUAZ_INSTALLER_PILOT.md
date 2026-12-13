@@ -1,9 +1,11 @@
-# Dosya Yolu: REPO_ROOT/docs/TURKUAZ_INSTALLER_PILOT.md
-# Amac: UniZip icin TurkuazInstaller Community pilot sinirlarini ve dogrulamasini tanimlamak
-# Modul - Documentation Markdown
-# Version: 0.1.4
-# Aciklama: Sabit surumler, JRE dahil CI artifact'i, smoke kapsami ve production olmayan dagitim durumu
-# Bagimli Oldugu Katman: Documentation | Tool | Config
+<!--
+Dosya Yolu: REPO_ROOT/docs/TURKUAZ_INSTALLER_PILOT.md
+Amac: UniZip TurkuazInstaller pilot ve kabul kaniti
+Modul - Markdown
+Version: 0.1.5
+Aciklama: Pinli surumler, tum payload dogrulamasi ve pilot sinirlari
+Bagimli Oldugu Katman: Documentation | Tool | Config
+-->
 
 # UniZip TurkuazInstaller pilotu
 
@@ -23,8 +25,11 @@ tag olusturmaz ve GitHub Release yayinlamaz.
 - Sabit TurkuazInstaller commit ve CLI surum kontrolu.
 - `.tzpkg` ve tek dosyali pilot Setup EXE uretimi.
 - Gecici dizine gercek `install-local-self` kurulumu.
-- Kurulan `UniZip.exe` SHA-256 karsilastirmasi.
-- `uninstall-local` ile yalniz yonetilen payload'in kaldirilmasi.
+- JRE dahil her payload dosyasinin kurulum sonrasi boyut ve SHA-256 karsilastirmasi.
+- `uninstall-local` sonrasi her yonetilen payload dosyasinin yoklugunun kontrolu.
+- `UniZip-Payload-SHA256.json`: goreli dosya adi, byte ve SHA-256 envanteri.
+- Setup/paket metadata'sinda kaynak SHA, CI run, byte, mimari ve gercek Rust/Java surumleri.
+- CI action commit'leri ve Rust 1.100.0 (onceki basarili pilotta kullanilan surum) sabittir.
 - Setup, paket ve metadata SHA-256 artifact'leri.
 
 TurkuazInstaller `0.2.23` sihirbazi uygulama adini `UniZip.exe` giris
@@ -39,3 +44,7 @@ icindir. Authenticode/SmartScreen guveni, temiz Windows 10/11 etkileşimli
 wizard kabulü ve Explorer entegrasyonu production dagitimdan once ayri
 tamamlanmalidir. Mevcut portable ZIP ve update manifest akisi bu pilot
 tarafindan degistirilmez.
+
+## Acik kabul kapilari
+
+Bu adayda tum payload butunlugu ve kaldirma kaniti genisletilmistir. Yeni aday CI sonucu gereklidir. Kisisel dosya korumasi, eski surum ustune upgrade, repair, rollback, gercek GUI/SmartScreen ve imza kabul testleri bu smoke testin kapsami disindadir. Explorer ve ZIP guvenlik dallari ile birlesik paket henuz dogrulanmamistir.

@@ -1,8 +1,8 @@
 # Dosya Yolu: REPO_ROOT/scripts/build_turkuaz_installer_pilot.ps1
 # Amac: Self-contained UniZip app-image'i sabit TurkuazInstaller Community surumuyle pilot Setup EXE'ye paketlemek
 # Modul - PowerShell Tool
-# Version: 0.1.4
-# Aciklama: Imzasiz pilot paketi atomik uretir ve gecici hedefte kurulum/kaldirma smoke testi yapar
+# Version: 0.1.5
+# Aciklama: Imzasiz pilot, tum payload SHA-256 ve yonetilen dosya kaldirma kaniti
 # Bagimli Oldugu Katman: Tool | Config
 
 [CmdletBinding()]
@@ -56,6 +56,24 @@ function Assert-OrdinaryTree {
     }
 }
 
+function Get-PayloadInventory {
+    param([Parameter(Mandatory = $true)][string]$Root)
+
+    Assert-OrdinaryTree -Path $Root
+    $files = @(Get-ChildItem -LiteralPath $Root -File -Recurse -Force | Sort-Object FullName)
+    if ($files.Count -eq 0) {
+        throw 'Payload inventory is empty.'
+    }
+    foreach ($file in $files) {
+        $relative = [System.IO.Path]::GetRelativePath($Root, $file.FullName)
+        [pscustomobject][ordered]@{
+            path = $relative
+            bytes = $file.Length
+            sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+    }
+}
+
 $repoRoot = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
 $installerRoot = (Resolve-Path -LiteralPath $InstallerCheckout).Path
 $payloadRoot = (Resolve-Path -LiteralPath $PayloadDirectory).Path
@@ -72,6 +90,22 @@ Assert-OrdinaryTree -Path $payloadRoot
 $payloadEntryPoint = Join-Path $payloadRoot $entryPoint
 if (-not (Test-Path -LiteralPath $payloadEntryPoint -PathType Leaf)) {
     throw "UniZip payload entry point is missing: $payloadEntryPoint"
+}
+
+$sourceRevision = (& git -C $repoRoot rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $sourceRevision -notmatch '^[0-9a-f]{40}$') {
+    throw 'UniZip source revision could not be verified.'
+}
+$rustVersion = (& rustc --version).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Rust compiler version unavailable.' }
+$javaVersion = (& java --version | Select-Object -First 1).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Java runtime version unavailable.' }
+$payloadInventory = @(Get-PayloadInventory -Root $payloadRoot)
+$runtimeEntry = Join-Path $payloadRoot 'runtime\bin\java.exe'
+if (-not (Test-Path -LiteralPath $runtimeEntry -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath (Join-Path $payloadRoot 'runtime\bin\server\jvm.dll') -PathType Leaf)) {
+        throw 'Bundled Windows JVM is missing.'
+    }
 }
 
 $actualRevision = (& git -C $installerRoot rev-parse HEAD).Trim()
@@ -135,17 +169,28 @@ try {
     if (-not (Test-Path -LiteralPath $installedEntryPoint -PathType Leaf)) {
         throw 'Pilot setup did not install the UniZip executable.'
     }
-    $payloadHash = (Get-FileHash -LiteralPath $payloadEntryPoint -Algorithm SHA256).Hash
-    $installedHash = (Get-FileHash -LiteralPath $installedEntryPoint -Algorithm SHA256).Hash
-    if ($payloadHash -cne $installedHash) {
-        throw 'Installed UniZip executable does not match the packaged payload.'
+    Assert-OrdinaryTree -Path $smokeTarget
+    foreach ($file in $payloadInventory) {
+        $installedPath = Join-Path $smokeTarget $file.path
+        if (-not (Test-Path -LiteralPath $installedPath -PathType Leaf)) {
+            throw "Installed payload file is missing: $($file.path)"
+        }
+        $installedFile = Get-Item -LiteralPath $installedPath
+        $installedHash = (Get-FileHash -LiteralPath $installedPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($installedFile.Length -ne $file.bytes -or $installedHash -cne $file.sha256) {
+            throw "Installed payload mismatch: $($file.path)"
+        }
     }
+    Write-Host "All $($payloadInventory.Count) managed payload files verified by SHA-256 and length."
     Invoke-Checked -Description 'UniZip pilot uninstall smoke' -Action {
         & $cli uninstall-local --package-id $packageId --target $smokeTarget --confirm-uninstall YES
     }
-    if (Test-Path -LiteralPath $installedEntryPoint) {
-        throw 'Pilot uninstall left the managed UniZip executable behind.'
+    foreach ($file in $payloadInventory) {
+        if (Test-Path -LiteralPath (Join-Path $smokeTarget $file.path)) {
+            throw "Pilot uninstall left a managed payload file behind: $($file.path)"
+        }
     }
+    Write-Host "All $($payloadInventory.Count) managed payload files removed."
 
     $setupHash = (Get-FileHash -LiteralPath $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $packageHash = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -163,18 +208,33 @@ try {
     $metadata = [ordered]@{
         product = 'UniZip'
         application_version = $applicationVersion
+        source_revision = $sourceRevision
+        ci_run_id = $env:GITHUB_RUN_ID
+        ci_run_attempt = $env:GITHUB_RUN_ATTEMPT
+        architecture = 'windows-x64'
+        channel = 'unsigned-pilot'
+        rust_compiler = $rustVersion
+        java_runtime = $javaVersion
         package_id = $packageId
         installer_version = $installerVersion
         installer_revision = $installerRevision
         java_runtime_bundled = $true
         setup_file = $setupName
         setup_sha256 = $setupHash
+        setup_bytes = (Get-Item -LiteralPath $setupPath).Length
         package_file = $packageName
         package_sha256 = $packageHash
+        package_bytes = (Get-Item -LiteralPath $packagePath).Length
+        payload_file_count = $payloadInventory.Count
+        payload_sha256_verified = $true
+        managed_payload_removed = $true
         install_uninstall_smoke = $true
         code_signed = $false
         production_release = $false
     }
+    ConvertTo-Json -InputObject $payloadInventory -Depth 4 | Set-Content `
+        -LiteralPath (Join-Path $stage 'UniZip-Payload-SHA256.json') `
+        -Encoding utf8
     $metadata | ConvertTo-Json | Set-Content `
         -LiteralPath (Join-Path $stage 'UniZip-TurkuazSetup-PILOT.json') `
         -Encoding utf8
