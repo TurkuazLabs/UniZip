@@ -1,10 +1,9 @@
 /*
-# 📄 Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/models/UpdateManifest.java
-# 📌 Amac: UniZip yayin sunucusundan okunan guncelleme manifestini temsil etmek
-# 📌 Modul - FileType
-# Version: 0.1.61
-# Aciklama: Surum, kanal, indirme adresi, SHA-256 ve yayin notlarini tek modelde tutar
-
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/models/UpdateManifest.java
+Amac: Guncelleme manifestini temsil etmek
+Modul - Java
+Version: 0.3.1
+Aciklama: Guvenli tek dosya adi ve mevcut manifest kontrati
 Bagimli Oldugu Katman: Repo/Model
 */
 package com.unizip.desktop.models;
@@ -55,13 +54,28 @@ public record UpdateManifest(
             if (path != null && !path.isBlank()) {
                 String candidate = path.substring(path.lastIndexOf('/') + 1);
                 if (!candidate.isBlank()) {
-                    return candidate.replaceAll("[^A-Za-z0-9._()-]", "_");
+                    String name = candidate.replaceAll("[^A-Za-z0-9._()-]", "_");
+                    if (isSafeBasename(name)) {
+                        return name;
+                    }
                 }
             }
         } catch (Exception ignored) {
             // Guvenli varsayilan ad kullanilir.
         }
-        return "UniZip_Update_" + version + ".bin";
+        String safeVersion = version.replaceAll("[^A-Za-z0-9._()-]", "_");
+        if (safeVersion.length() > 80) {
+            safeVersion = safeVersion.substring(0, 80);
+        }
+        return "UniZip_Update_" + safeVersion + ".bin";
+    }
+
+    private static boolean isSafeBasename(String name) {
+        if (name.isBlank() || name.length() > 200 || name.startsWith(".") || name.endsWith(".")) {
+            return false;
+        }
+        String stem = name.split("\\.", 2)[0].toUpperCase(java.util.Locale.ROOT);
+        return !stem.matches("CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]");
     }
 
     private static String safe(String value, String fallback) {

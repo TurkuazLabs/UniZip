@@ -1,11 +1,10 @@
 /*
-# 📄 Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/views/MainFrame.java
-# 📌 Amac: UniZip ana penceresini Bandizip klasik arayuzune yakin duzende olusturmak
-# 📌 Modul - FileType
-# Version: 0.1.61
-# Aciklama: Lisans rozeti, acilis guncelleme bildirimi ve manuel guncelleme kontrolunu sunar
-
-Bagimli Oldugu Katman: View
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/views/MainFrame.java
+Amac: UniZip masaustu ana arayuzu
+Modul - Java
+Version: 0.3.1
+Aciklama: Etkin lisans rozeti, yerel zaman kontrolu ve mevcut UI
+Bagimli Oldugu Katman: View | Controller | Service
 */
 package com.unizip.desktop.views;
 
@@ -99,7 +98,10 @@ public final class MainFrame extends JFrame {
     private final SettingsService settingsService;
     private final LogService logService;
     private final FlatLafTool flatLafTool;
+    private static final int LICENSE_DISPLAY_REFRESH_MILLIS = 15_000;
     private final LicenseService licenseService;
+    private final javax.swing.Timer licenseDisplayTimer;
+    private String lastLicenseDisplayState;
     private final FeatureGateService featureGateService;
     private ArchiveController archiveController;
     private StartupController startupController;
@@ -145,6 +147,8 @@ public final class MainFrame extends JFrame {
         this.logService = logService;
         this.flatLafTool = flatLafTool;
         this.licenseService = licenseService;
+        this.licenseDisplayTimer = new javax.swing.Timer(LICENSE_DISPLAY_REFRESH_MILLIS,
+                event -> refreshLicenseDisplayIfChanged());
         this.featureGateService = featureGateService;
         this.currentEntries = new ArrayList<>();
         this.currentArchiveName = languageService.text("label.default_archive_name");
@@ -217,6 +221,13 @@ public final class MainFrame extends JFrame {
     public void showFrame() {
         setLocationRelativeTo(null);
         setVisible(true);
+        licenseDisplayTimer.start();
+    }
+
+    @Override
+    public void dispose() {
+        licenseDisplayTimer.stop();
+        super.dispose();
     }
 
     public void setCurrentArchive(Path archivePath) {
@@ -290,7 +301,7 @@ public final class MainFrame extends JFrame {
 
     private String licenseBadgeText() {
         LicenseState state = licenseService.currentState();
-        return state.edition().displayName() + " / " + licenseStateShortText(state);
+        return state.effectiveEdition(java.time.Instant.now()).displayName() + " / " + licenseStateShortText(state);
     }
 
     private String licenseStateShortText(LicenseState state) {
@@ -298,13 +309,14 @@ public final class MainFrame extends JFrame {
         if (!safeState.hasToken()) {
             return languageService.text("license.state_unlicensed");
         }
-        if (safeState.status() == LicenseStatus.ACTIVE) {
+        LicenseStatus effective = safeState.effectiveStatus(java.time.Instant.now());
+        if (effective == LicenseStatus.ACTIVE) {
             return languageService.text("license.state_licensed");
         }
-        if (safeState.status() == LicenseStatus.EXPIRED) {
+        if (effective == LicenseStatus.EXPIRED) {
             return languageService.text("license.state_expired");
         }
-        if (safeState.status() == LicenseStatus.INVALID) {
+        if (effective == LicenseStatus.INVALID) {
             return languageService.text("license.state_invalid");
         }
         return languageService.text("license.state_offline");
@@ -312,19 +324,30 @@ public final class MainFrame extends JFrame {
 
     private Color licenseBadgeBackground() {
         LicenseState state = licenseService.currentState();
-        if (state.status() == LicenseStatus.ACTIVE && state.edition() == LicenseEdition.PRO) {
+        java.time.Instant now = java.time.Instant.now();
+        LicenseStatus effective = state.effectiveStatus(now);
+        if (effective == LicenseStatus.ACTIVE && state.effectiveEdition(now) == LicenseEdition.PRO) {
             return themeService.color("success");
         }
-        if (state.hasToken() && state.status() == LicenseStatus.OFFLINE) {
+        if (state.hasToken() && effective == LicenseStatus.OFFLINE) {
             return themeService.color("warning");
         }
-        if (state.status() == LicenseStatus.EXPIRED || state.status() == LicenseStatus.INVALID) {
+        if (effective == LicenseStatus.EXPIRED || effective == LicenseStatus.INVALID) {
             return themeService.color("danger");
         }
         return themeService.color("accent.secondary");
     }
 
+    private void refreshLicenseDisplayIfChanged() {
+        // Only re-evaluate local state on the EDT; no HTTP, file or package operations.
+        String effectiveState = licenseService.statusText();
+        if (!java.util.Objects.equals(lastLicenseDisplayState, effectiveState)) {
+            refreshLicenseState();
+        }
+    }
+
     private void updateLicenseBadge() {
+        lastLicenseDisplayState = licenseService.statusText();
         applyFixedWindowTitle();
         if (licenseBadgeLabel == null) {
             return;
@@ -1349,7 +1372,7 @@ public final class MainFrame extends JFrame {
         LicenseDialog dialog = new LicenseDialog(this, languageService, themeService, licenseService);
         dialog.setLocationRelativeTo(this);
         dialog.setVisible(true);
-        updateLicenseBadge();
+        refreshLicenseState();
     }
 
     private void runUpdateCheckAction() {
