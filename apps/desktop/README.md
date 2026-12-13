@@ -90,7 +90,7 @@ UniZip, OpenCart 3.x Turkuaz Entitlement API ile email/sifre girisi yapar. Sifre
 
 ## Tek launcher lisans kontrati - gelistirme adayi
 
-Community runtime, saklanan edition ile etkin edition'i ayirir. Pro ACTIVE/OFFLINE yalniz token, son kontrol zamani, mevcut grace ve varsa expiry gecerliyken Pro erisimi verir. Gecmis expiry, gecmis grace, gelecekteki son kontrol veya gecersiz durum Community'ye duser. Bos expiry eski suresiz lisans davranisini korur; yeni grace suresi verilmez. Mevcut lisans yenileme ve UI refresh akislari kullanilir. Bu yerel durum degerlendirmesi imzali telease.v1 dogrulamasi veya sunucu yetkilendirmesinin yerini almaz.
+Community runtime, saklanan edition ile etkin edition'i ayirir. Pro ACTIVE/OFFLINE yalniz token, son kontrol zamani, mevcut grace ve varsa expiry gecerliyken Pro erisimi verir. Gecmis expiry, gecmis grace, gelecekteki son kontrol veya gecersiz durum Community'ye duser. Bos expiry eski suresiz lisans davranisini korur; yeni grace suresi verilmez. Mevcut lisans yenileme akislari kullanilir. HTTP 401/403, API cevabi govdesindeki hak iddialarindan bagimsiz olarak yetki reddi sayilir; 5xx baglanti hatasi akisi korunur. Ana pencere yerel etkin durumu 15 saniyede bir kontrol eder, degisince rozeti ve yetki gorunumunu yeniler; bu timer yeni sunucu istegi gondermez. Bu yerel durum degerlendirmesi imzali telease.v1 dogrulamasi veya sunucu yetkilendirmesinin yerini almaz.
 
 Tek EXE isim degisikligi, private modul kurulumu, online/offline Pro adapter birlestirme ve Windows migration bu adayda yapilmaz. Mevcut Community arsiv yetenekleri ve public runtime bootstrap korunur.
 

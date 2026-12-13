@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/views/MainFr
 Amac: UniZip masaustu ana arayuzu
 Modul - Java
 Version: 0.3.1
-Aciklama: Mevcut UI, archive controller ve etkin lisans rozetini gosterir
+Aciklama: Etkin lisans rozeti, yerel zaman kontrolu ve mevcut UI
 Bagimli Oldugu Katman: View | Controller | Service
 */
 package com.unizip.desktop.views;
@@ -98,7 +98,10 @@ public final class MainFrame extends JFrame {
     private final SettingsService settingsService;
     private final LogService logService;
     private final FlatLafTool flatLafTool;
+    private static final int LICENSE_DISPLAY_REFRESH_MILLIS = 15_000;
     private final LicenseService licenseService;
+    private final javax.swing.Timer licenseDisplayTimer;
+    private String lastLicenseDisplayState;
     private final FeatureGateService featureGateService;
     private ArchiveController archiveController;
     private StartupController startupController;
@@ -144,6 +147,8 @@ public final class MainFrame extends JFrame {
         this.logService = logService;
         this.flatLafTool = flatLafTool;
         this.licenseService = licenseService;
+        this.licenseDisplayTimer = new javax.swing.Timer(LICENSE_DISPLAY_REFRESH_MILLIS,
+                event -> refreshLicenseDisplayIfChanged());
         this.featureGateService = featureGateService;
         this.currentEntries = new ArrayList<>();
         this.currentArchiveName = languageService.text("label.default_archive_name");
@@ -216,6 +221,13 @@ public final class MainFrame extends JFrame {
     public void showFrame() {
         setLocationRelativeTo(null);
         setVisible(true);
+        licenseDisplayTimer.start();
+    }
+
+    @Override
+    public void dispose() {
+        licenseDisplayTimer.stop();
+        super.dispose();
     }
 
     public void setCurrentArchive(Path archivePath) {
@@ -326,7 +338,16 @@ public final class MainFrame extends JFrame {
         return themeService.color("accent.secondary");
     }
 
+    private void refreshLicenseDisplayIfChanged() {
+        // Only re-evaluate local state on the EDT; no HTTP, file or package operations.
+        String effectiveState = licenseService.statusText();
+        if (!java.util.Objects.equals(lastLicenseDisplayState, effectiveState)) {
+            refreshLicenseState();
+        }
+    }
+
     private void updateLicenseBadge() {
+        lastLicenseDisplayState = licenseService.statusText();
         applyFixedWindowTitle();
         if (licenseBadgeLabel == null) {
             return;
@@ -1351,7 +1372,7 @@ public final class MainFrame extends JFrame {
         LicenseDialog dialog = new LicenseDialog(this, languageService, themeService, licenseService);
         dialog.setLocationRelativeTo(this);
         dialog.setVisible(true);
-        updateLicenseBadge();
+        refreshLicenseState();
     }
 
     private void runUpdateCheckAction() {
