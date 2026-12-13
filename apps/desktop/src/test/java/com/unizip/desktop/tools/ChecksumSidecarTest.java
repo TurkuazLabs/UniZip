@@ -1,10 +1,10 @@
 /*
-# Dosya Yolu: apps/desktop/src/test/java/com/unizip/desktop/tools/ChecksumSidecarTest.java
-# Amac: Explorer SHA-256 output ve no-overwrite contract testleri
-# Modul - Java JUnit 5
-# Version: 0.3.1
-# Aciklama: Create-new SHA-256 sidecar, name collision, path with spaces and input validation
-# Bagimli Oldugu Katman: Tool
+Dosya Yolu: REPO_ROOT/apps/desktop/src/test/java/com/unizip/desktop/tools/ChecksumSidecarTest.java
+Amac: Checksum olusturma ve dogrulama regresyonlari
+Modul - Java
+Version: 0.3.1
+Aciklama: No-overwrite, gercek dosya adi ve UTF-8 manifest siniri
+Bagimli Oldugu Katman: Test | Tool
 */
 package com.unizip.desktop.tools;
 
@@ -133,6 +133,27 @@ class ChecksumSidecarTest {
         Path fakeSidecar = temp.resolve("fake.txt.sha256");
         Files.writeString(fakeSidecar, tool.sha256(input) + "  fake.txt\n");
         assertThrows(java.io.IOException.class, () -> tool.verifySidecar(fakeSidecar));
+    }
+
+    @Test
+    void writerRejectsNamesThatCannotRoundTrip() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(java.io.File.separatorChar == '/',
+                "Unix filename semantics required");
+        ChecksumTool tool = new ChecksumTool();
+        for (String name : new String[]{"line\nbreak.txt", "back\\slash.txt", "colon:name.txt"}) {
+            Path input = Files.writeString(temp.resolve(name), "abc");
+            assertThrows(java.io.IOException.class, () -> tool.writeSha256Sidecar(input));
+        }
+        try (var paths = Files.list(temp)) {
+            assertEquals(3, paths.count());
+        }
+    }
+
+    @Test
+    void rejectsMalformedUtf8Manifest() throws Exception {
+        Path input = temp.resolve("bad.sha256");
+        Files.write(input, new byte[]{(byte) 0xc3, (byte) 0x28});
+        assertThrows(java.io.IOException.class, () -> new ChecksumTool().verifySidecar(input));
     }
 
     @Test

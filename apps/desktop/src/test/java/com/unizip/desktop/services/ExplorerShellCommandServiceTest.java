@@ -1,17 +1,19 @@
 /*
-# Dosya Yolu: apps/desktop/src/test/java/com/unizip/desktop/services/ExplorerShellCommandServiceTest.java
-# Amac: Explorer komut secimi ve ZIP cikti adi icin veri-koruyan kontrat testleri
-# Modul - Java JUnit
-# Version: 0.3.1
-# Aciklama: Single-command whitelist, collision, dotted folder names and missing names
-# Bagimli Oldugu Katman: Service
+Dosya Yolu: REPO_ROOT/apps/desktop/src/test/java/com/unizip/desktop/services/ExplorerShellCommandServiceTest.java
+Amac: Explorer komut ve cikarma hedefi regresyonlari
+Modul - Java
+Version: 0.3.1
+Aciklama: Tekli komut, gecersiz ZIP ve linked root reddi
+Bagimli Oldugu Katman: Test | Service
 */
 package com.unizip.desktop.services;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
+import java.util.zip.ZipOutputStream;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -52,6 +54,49 @@ final class ExplorerShellCommandServiceTest {
         Path folder = Files.createDirectory(temp.resolve("photos.2026"));
         assertEquals(temp.resolve("photos.2026.zip"),
                 ExplorerShellCommandService.uniqueArchivePath(folder));
+    }
+
+    @Test
+    void rejectsNonZipAndInvalidZipBeforeArchiveOperations() throws Exception {
+        Path ordinary = Files.writeString(temp.resolve("file.txt"), "text");
+        Path invalid = Files.writeString(temp.resolve("broken.zip"), "not a ZIP");
+        for (String verb : new String[]{"--test", "--extract-here", "--extract-to-folder"}) {
+            assertThrows(IOException.class, () -> ExplorerShellCommandService.validateInput(verb, ordinary));
+            assertThrows(IOException.class, () -> ExplorerShellCommandService.validateInput(verb, invalid));
+            assertThrows(IOException.class, () -> ExplorerShellCommandService.validateInput(verb, temp));
+        }
+    }
+
+    @Test
+    void acceptsValidEmptyZipAndNormalDirectoryForCreation() throws Exception {
+        Path archive = temp.resolve("empty.ZIP");
+        try (ZipOutputStream ignored = new ZipOutputStream(Files.newOutputStream(archive))) {
+            // A legitimate zero-entry ZIP still has a central directory.
+        }
+        assertDoesNotThrow(() -> ExplorerShellCommandService.validateInput("--test", archive));
+        assertDoesNotThrow(() -> ExplorerShellCommandService.validateInput("--add-to-archive", temp));
+    }
+
+    @Test
+    void extractFolderRejectsFileCollisionAndParentAlias() throws Exception {
+        Path archive = temp.resolve("sample.zip");
+        assertEquals(temp.resolve("sample"), ExplorerShellCommandService.safeExtractFolder(archive));
+        Files.writeString(temp.resolve("sample"), "keep");
+        assertThrows(IOException.class, () -> ExplorerShellCommandService.safeExtractFolder(archive));
+        assertEquals("keep", Files.readString(temp.resolve("sample")));
+        assertThrows(IOException.class, () -> ExplorerShellCommandService.safeExtractFolder(temp.resolve("..zip")));
+    }
+
+    @Test
+    void extractFolderRejectsSymlinkRoot() throws Exception {
+        Path outside = Files.createDirectory(temp.resolve("other"));
+        try {
+            Files.createSymbolicLink(temp.resolve("sample"), outside);
+        } catch (IOException | UnsupportedOperationException | SecurityException error) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(false, "No symlink permission");
+        }
+        assertThrows(IOException.class, () -> ExplorerShellCommandService.safeExtractFolder(temp.resolve("sample.zip")));
+        assertThrows(IOException.class, () -> ExplorerShellCommandService.validateInput("--add-to-archive", temp.resolve("sample")));
     }
 
     @Test

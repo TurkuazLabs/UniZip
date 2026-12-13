@@ -1,15 +1,16 @@
 /*
-# Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/tools/ChecksumTool.java
-# Amac: Tek ortak dosya hash motoru ve veri-koruyan sidecar yazimi
-# Modul - Tool
-# Version: 0.3.1
-# Aciklama: SHA-256, SHA-512, CRC-32 ve CREATE_NEW ile no-overwrite checksum dosyalari
-# Bagimli Oldugu Katman: Tool
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/tools/ChecksumTool.java
+Amac: Ortak hash ve checksum dosyasi dogrulama
+Modul - Java
+Version: 0.3.1
+Aciklama: Bounded manifest read ve ayni basename yazma/okuma kontrati
+Bagimli Oldugu Katman: Tool
 */
 package com.unizip.desktop.tools;
 
 import java.io.BufferedInputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -21,6 +22,8 @@ import java.util.Locale;
 import java.util.zip.CRC32;
 
 public final class ChecksumTool {
+    private static final int MAX_MANIFEST_BYTES = 8192;
+    private static final int MAX_BASENAME_LENGTH = 255;
     @FunctionalInterface
     private interface HashFunction {
         String calculate(Path file) throws IOException;
@@ -89,7 +92,7 @@ public final class ChecksumTool {
         Path sidecar = input.toAbsolutePath().normalize();
         if (Files.isSymbolicLink(sidecar)
                 || !Files.isRegularFile(sidecar, LinkOption.NOFOLLOW_LINKS)
-                || Files.size(sidecar) > 8192) {
+                || Files.size(sidecar) > MAX_MANIFEST_BYTES) {
             throw new IOException("Gecersiz veya cok buyuk checksum dosyasi");
         }
         String name = sidecar.getFileName().toString().toLowerCase(Locale.ROOT);
@@ -112,7 +115,14 @@ public final class ChecksumTool {
             throw new IOException("Desteklenmeyen checksum dosya uzantisi");
         }
 
-        String manifest = Files.readString(sidecar, StandardCharsets.UTF_8);
+        String manifest;
+        try (var stream = Files.newInputStream(sidecar, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] bytes = stream.readNBytes(MAX_MANIFEST_BYTES + 1);
+            if (bytes.length > MAX_MANIFEST_BYTES) {
+                throw new IOException("Checksum dosyasi cok buyuk");
+            }
+            manifest = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        }
         // Accept one optional line ending, but never multiple entries or embedded newlines.
         if (manifest.endsWith("\r\n")) {
             manifest = manifest.substring(0, manifest.length() - 2);
@@ -131,12 +141,7 @@ public final class ChecksumTool {
             throw new IOException("Checksum hexadecimal degeri gecersiz");
         }
         String basename = manifest.substring(hexLength + 2);
-        if (basename.isEmpty() || basename.equals(".") || basename.equals("..")
-                || basename.indexOf('/') >= 0 || basename.indexOf('\\') >= 0
-                || basename.indexOf(':') >= 0 || basename.indexOf('\0') >= 0
-                || basename.length() > 255) {
-            throw new IOException("Checksum dosya yolu guvenli degil");
-        }
+        validateBasename(basename);
         Path target = sidecar.getParent().resolve(basename);
         if (Files.isSymbolicLink(target)
                 || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
@@ -149,6 +154,15 @@ public final class ChecksumTool {
         return new ChecksumVerificationResult(target, algorithm, matches);
     }
 
+    private static void validateBasename(String basename) throws IOException {
+        if (basename.isEmpty() || basename.equals(".") || basename.equals("..")
+                || basename.indexOf('/') >= 0 || basename.indexOf('\\') >= 0
+                || basename.indexOf(':') >= 0 || basename.chars().anyMatch(Character::isISOControl)
+                || basename.length() > MAX_BASENAME_LENGTH) {
+            throw new IOException("Checksum dosya yolu guvenli degil");
+        }
+    }
+
     private Path writeSidecar(Path input, String suffix, HashFunction calculator) throws IOException {
         if (input == null) {
             throw new IOException("Hash yalniz normal dosyalar icin desteklenir");
@@ -157,10 +171,9 @@ public final class ChecksumTool {
         if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("Hash yalniz normal dosyalar icin desteklenir");
         }
+        String filename = file.getFileName().toString();
+        validateBasename(filename);
         String hash = calculator.calculate(file);
-        String filename = file.getFileName().toString()
-                .replace("\r", "_")
-                .replace("\n", "_");
         String content = hash + "  " + filename + System.lineSeparator();
         Path parent = file.getParent();
         if (parent == null) {

@@ -1,10 +1,10 @@
 /*
-# Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/services/ExplorerShellCommandService.java
-# Amac: Explorer komutlarini mevcut ArchiveService ve ChecksumTool uzerinden tek noktada yonetmek
-# Modul - Java Service
-# Version: 0.3.1
-# Aciklama: ZIP islevlerinde tekli secim, no-clobber hedef ve komut dogrulama
-# Bagimli Oldugu Katman: Service | Tool | Model
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/services/ExplorerShellCommandService.java
+Amac: Explorer komutlarini mevcut servislerle yonetmek
+Modul - Java
+Version: 0.3.1
+Aciklama: Tekli secim, normal dosya, ZIP formati ve guvenli cikarma hedefi
+Bagimli Oldugu Katman: Service | Tool | Model
 */
 package com.unizip.desktop.services;
 
@@ -12,6 +12,7 @@ import com.unizip.desktop.models.ArchiveOperationResult;
 import com.unizip.desktop.models.ExtractOverwriteMode;
 import com.unizip.desktop.tools.ChecksumTool;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -19,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.zip.ZipFile;
 
 public final class ExplorerShellCommandService {
     private static final Set<String> COMMANDS = Set.of(
@@ -43,15 +45,13 @@ public final class ExplorerShellCommandService {
         }
         String command = args[0].trim().toLowerCase(Locale.ROOT);
         Path inputPath = Path.of(args[1]).toAbsolutePath().normalize();
-        if (!Files.exists(inputPath, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalArgumentException("Secili dosya veya klasor bulunamadi: " + inputPath);
-        }
+        validateInput(command, inputPath);
         return switch (command) {
             case "--extract-here" -> archiveService.extractZip(
                     inputPath, shellOutputDirectory(inputPath), false,
                     List.of(), ExtractOverwriteMode.RENAME);
             case "--extract-to-folder" -> archiveService.extractZip(
-                    inputPath, shellOutputDirectory(inputPath), true,
+                    inputPath, safeExtractFolder(inputPath), false,
                     List.of(), ExtractOverwriteMode.RENAME);
             case "--test" -> archiveService.testZip(inputPath);
             case "--hash-sha256" -> new ArchiveOperationResult(
@@ -73,6 +73,45 @@ public final class ExplorerShellCommandService {
                     inputPath, uniqueArchivePath(inputPath));
             default -> throw new IllegalArgumentException("Desteklenmeyen Explorer islemi");
         };
+    }
+
+    static void validateInput(String command, Path inputPath) throws IOException {
+        if (Files.isSymbolicLink(inputPath)
+                || (!Files.isRegularFile(inputPath, LinkOption.NOFOLLOW_LINKS)
+                && !Files.isDirectory(inputPath, LinkOption.NOFOLLOW_LINKS))) {
+            throw new IOException("Secili kaynak normal dosya veya klasor olmali");
+        }
+        if ("--add-to-archive".equals(command)) {
+            return;
+        }
+        if (!Files.isRegularFile(inputPath, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Explorer islemi normal dosya bekliyor");
+        }
+        if (Set.of("--extract-here", "--extract-to-folder", "--test").contains(command)) {
+            if (!inputPath.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".zip")) {
+                throw new IOException("Explorer arsiv islemi yalniz ZIP destekler");
+            }
+            // A streaming ZIP reader may accept arbitrary bytes as an empty archive.
+            try (ZipFile ignored = new ZipFile(inputPath.toFile())) {
+                // Validate the central directory before invoking the existing engine.
+            }
+        }
+    }
+
+    static Path safeExtractFolder(Path archivePath) throws IOException {
+        Path parent = archivePath.toAbsolutePath().normalize().getParent();
+        if (parent == null || archivePath.getFileName() == null) {
+            throw new IOException("ZIP hedef klasoru bulunamadi");
+        }
+        String name = stripExtension(archivePath.getFileName().toString());
+        Path target = parent.resolve(name).normalize();
+        if (target.equals(parent) || !target.getParent().equals(parent)
+                || Files.isSymbolicLink(target)
+                || (Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+                    && !Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS))) {
+            throw new IOException("ZIP cikarma klasoru guvenli degil");
+        }
+        return target;
     }
 
     private static Path shellOutputDirectory(Path archivePath) {

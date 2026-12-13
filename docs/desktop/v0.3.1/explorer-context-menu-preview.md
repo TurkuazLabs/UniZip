@@ -29,7 +29,7 @@ The `.zip` archive submenu is registered under `SystemFileAssociations\.zip` so 
 - ZIP creation calls existing `ArchiveService.createZip` and avoids replacing an existing output file.
 - No prompts for overwriting existing output files from quick actions in this preview.
 - Hash output uses the shared Community ChecksumTool (SHA-256, SHA-512, CRC-32). It writes a UTF-8 sha256sum-style .sha256 sidecar with CREATE_NEW and chooses a numbered filename rather than overwriting an existing sidecar.
-- Multi-file selection, native Windows 11 primary context menu integration, and right-click background of a folder are **not** yet part of this slice. MD5 and checksum verification are not implemented. CRC-32 is an accidental-corruption check, not a secure authenticity proof. In Windows 11, the classic menu may require **Show more options**.
+- Multi-file selection, native Windows 11 primary context menu integration, and right-click background of a folder are **not** yet part of this slice. MD5 is not implemented. One-file checksum verification is described below. CRC-32 is an accidental-corruption check, not a secure authenticity proof. In Windows 11, the classic menu may require **Show more options**.
 - If the portable executable is moved after registration, reinstall the context menu from the new path; removing the menu deletes only UniZip-owned verb keys.
 
 ## V1.1 protection and repair
@@ -45,7 +45,7 @@ The `.zip` archive submenu is registered under `SystemFileAssociations\.zip` so 
 - Explorer quick extract, ZIP creation, testing and SHA-256 run through one `ExplorerShellCommandService`, which delegates to existing Community `ArchiveService`/`ChecksumTool`. No duplicate ZIP or hashing engine was added.
 - A non-modal, indeterminate progress dialog appears while `SwingWorker` performs disk I/O off the Swing event dispatch thread, keeping Windows UI responsive during larger operations.
 - The progress window is **not** a cancellation control. It stays open until completion because abruptly cancelling a ZIP write without core rollback/cancellation semantics is unsafe. A later release can add explicit safe cancel with staging/cleanup tests.
-- CLI accepts only the documented five shell commands and exactly one file path; unsupported verbs are not silently treated as successful operations.
+- CLI accepts only the eight supported shell commands and exactly one file path; unsupported verbs are not silently treated as successful operations.
 - ZIP output naming retains dots in directory names and chooses numbered non-overwriting names for collisions.
 
 ## Explorer V2 hash groundwork
@@ -126,3 +126,7 @@ Reference: https://learn.microsoft.com/en-us/windows/apps/develop/windows-integr
 Source: Microsoft documentation for SystemFileAssociations verbs and static cascading submenus:
 - https://learn.microsoft.com/en-us/windows/win32/shell/app-registration
 - https://learn.microsoft.com/en-us/windows/win32/shell/how-to--create-cascading-menus-with-the-subcommands-registry-entry
+
+## Explorer input and checksum validation follow-up
+
+Development candidate only: quick archive test/extract checks a regular ZIP and readable central directory before invoking the existing engine. Folder extraction rejects a linked or non-directory destination and parent aliases. Checksum creation rejects basenames which the same-folder verifier cannot represent, rather than silently changing the source name. The verifier bounds the actual UTF-8 read and rejects malformed encoding. Windows GUI and concurrent filesystem changes remain separate acceptance gates. Community ZIP engine PR #14 is a separate development line; combined integration with this preview and Pro must be validated before release.
