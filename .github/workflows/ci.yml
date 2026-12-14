@@ -76,7 +76,7 @@ jobs:
 
       - name: PHP Syntax Check
         shell: bash
-        run: find extensions/opencart/turkuaz-entitlement-api/upload -name '*.php' -type f -print0 | xargs -0 -n1 php -l
+        run: find extensions/opencart/turkuaz-entitlement-api/upload extensions/opencart/turkuaz-entitlement-api/tests -name '*.php' -type f -print0 | xargs -0 -n1 php -l
 
       - name: OpenCart Customer Login Contract Smoke
         run: php extensions/opencart/turkuaz-entitlement-api/tests/login_contract_smoke.php

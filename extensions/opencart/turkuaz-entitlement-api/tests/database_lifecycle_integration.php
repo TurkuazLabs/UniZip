@@ -43,47 +43,47 @@ class IntegrationDb {
     }
 }
 
-function check($condition, $message) {
+function fixtureCheck($condition, $message) {
     if (!$condition) throw new RuntimeException($message);
 }
 
-function model($db) {
+function fixtureModel($db) {
     $model = new ModelExtensionModuleTurkuazEntitlementApi();
     $model->db = $db;
     return $model;
 }
 
-function activate($model, $id, $device, $token) {
+function fixtureActivate($model, $id, $device, $token) {
     return $model->activateDevice(array('entitlement_id' => $id), $device, 'CI device', $token, '5');
 }
 
-function validate($model, $device, $token, $project = 'UNIZIP', $store = 7) {
+function fixtureValidate($model, $device, $token, $project = 'UNIZIP', $store = 7) {
     return $model->validateToken($token, $device, $project, $store, '5');
 }
 
-function worker($id, $device) {
-    $model = model(new IntegrationDb());
+function fixtureWorker($id, $device) {
+    $model = fixtureModel(new IntegrationDb());
     // A stdin barrier releases independent PHP processes together.
     echo "READY\n";
     flush();
     if (trim((string)fgets(STDIN)) !== 'GO') throw new RuntimeException('Missing worker start barrier');
-    $result = activate($model, $id, $device, 'token-' . $device);
+    $result = fixtureActivate($model, $id, $device, 'token-' . $device);
     echo json_encode($result['success'] ? 'ok' : $result['code']) . "\n";
 }
 
 if (isset($argv[1]) && $argv[1] === '--worker') {
-    worker((int)$argv[2], $argv[3]);
+    fixtureWorker((int)$argv[2], $argv[3]);
     exit(0);
 }
 
-function readWorkerLine($stream) {
+function fixtureReadWorkerLine($stream) {
     stream_set_timeout($stream, 20);
     $line = fgets($stream);
     if ($line === false || stream_get_meta_data($stream)['timed_out']) throw new RuntimeException('Worker timeout');
     return trim($line);
 }
 
-function race($id) {
+function fixtureActivationRace($id) {
     $workers = array();
     try {
         foreach (array('a', 'b') as $device) {
@@ -92,20 +92,20 @@ function race($id) {
             if (!is_resource($process)) throw new RuntimeException('Worker start failed');
             $workers[$device] = array($process, $pipes);
         }
-        foreach ($workers as $worker) check(readWorkerLine($worker[1][1]) === 'READY', 'Worker not ready');
+        foreach ($workers as $worker) fixtureCheck(fixtureReadWorkerLine($worker[1][1]) === 'READY', 'Worker not ready');
         foreach ($workers as $worker) {
             fwrite($worker[1][0], "GO\n");
             fflush($worker[1][0]);
         }
         $outcomes = array();
         foreach ($workers as $device => $worker) {
-            $outcomes[$device] = json_decode(readWorkerLine($worker[1][1]), true);
+            $outcomes[$device] = json_decode(fixtureReadWorkerLine($worker[1][1]), true);
         }
         foreach ($workers as $device => $worker) {
             foreach ($worker[1] as $pipe) fclose($pipe);
             $exit = proc_close($worker[0]);
             unset($workers[$device]);
-            check($exit === 0, 'Worker failed');
+            fixtureCheck($exit === 0, 'Worker failed');
         }
         return $outcomes;
     } finally {
@@ -119,7 +119,7 @@ function race($id) {
 
 $db = new IntegrationDb();
 // Fail before installing if the disposable fixture schema is not empty.
-check($db->query('SHOW TABLES')->num_rows === 0, 'CI database is not empty');
+fixtureCheck($db->query('SHOW TABLES')->num_rows === 0, 'CI database is not empty');
 $installer = new ControllerExtensionModuleTurkuazEntitlementApi();
 $installer->db = $db;
 $installer->install();
@@ -129,53 +129,53 @@ $db->query("CREATE TABLE fixture_order_product (order_product_id INT PRIMARY KEY
     product_id INT NOT NULL, quantity INT NOT NULL) ENGINE=InnoDB");
 $db->query("INSERT INTO fixture_order VALUES (30,7,7,5)");
 $db->query("INSERT INTO fixture_order_product VALUES (1,30,12,1)");
-$model = model($db);
+$model = fixtureModel($db);
 $map = array('project_code' => 'UNIZIP', 'entitlement_type' => 'SOFTWARE_LICENSE',
     'entitlement_code' => 'UNIZIP_PRO', 'device_limit' => 1, 'quantity' => 1, 'duration_days' => 30);
 $entitlement = $model->ensureEntitlement(7,7,30,12,$map);
 $id = (int)$entitlement['entitlement_id'];
-check($id > 0, 'Entitlement creation failed');
-check((int)$model->ensureEntitlement(7,7,30,12,$map)['entitlement_id'] === $id, 'Duplicate entitlement');
-$outcomes = race($id);
-check(count(array_filter($outcomes, function ($v) { return $v === 'ok'; })) === 1, 'Exactly one activation required');
-check(count(array_filter($outcomes, function ($v) { return $v === 'device_limit'; })) === 1, 'Device limit race failed');
-check($model->activeDeviceCount($id) === 1, 'Persisted limit exceeded');
+fixtureCheck($id > 0, 'Entitlement creation failed');
+fixtureCheck((int)$model->ensureEntitlement(7,7,30,12,$map)['entitlement_id'] === $id, 'Duplicate entitlement');
+$outcomes = fixtureActivationRace($id);
+fixtureCheck(count(array_filter($outcomes, function ($v) { return $v === 'ok'; })) === 1, 'Exactly one activation required');
+fixtureCheck(count(array_filter($outcomes, function ($v) { return $v === 'device_limit'; })) === 1, 'Device limit race failed');
+fixtureCheck($model->activeDeviceCount($id) === 1, 'Persisted limit exceeded');
 $winner = array_search('ok', $outcomes, true);
 $loser = array_search('device_limit', $outcomes, true);
 $oldToken = 'token-' . $winner;
-check(validate($model, $winner, $oldToken) !== false, 'Valid token denied');
-check(validate($model, $winner, $oldToken, 'UNIZIP', 8) === false, 'Cross-store token accepted');
-check(validate($model, $winner, $oldToken, 'OTHER') === false, 'Cross-project token accepted');
-check(validate($model, $loser, $oldToken) === false, 'Cross-device token accepted');
-check(activate($model, $id, $winner, 'rotated-token')['success'], 'Active rotation failed');
+fixtureCheck(fixtureValidate($model, $winner, $oldToken) !== false, 'Valid token denied');
+fixtureCheck(fixtureValidate($model, $winner, $oldToken, 'UNIZIP', 8) === false, 'Cross-store token accepted');
+fixtureCheck(fixtureValidate($model, $winner, $oldToken, 'OTHER') === false, 'Cross-project token accepted');
+fixtureCheck(fixtureValidate($model, $loser, $oldToken) === false, 'Cross-device token accepted');
+fixtureCheck(fixtureActivate($model, $id, $winner, 'rotated-token')['success'], 'Active rotation failed');
 $model->deactivateToken($oldToken, $winner, 'UNIZIP', 7);
-check(validate($model, $winner, 'rotated-token') !== false, 'Stale logout revoked rotated token');
-check(validate($model, $winner, $oldToken) === false, 'Old token accepted');
+fixtureCheck(fixtureValidate($model, $winner, 'rotated-token') !== false, 'Stale logout revoked rotated token');
+fixtureCheck(fixtureValidate($model, $winner, $oldToken) === false, 'Old token accepted');
 $model->deactivateToken('rotated-token', $winner, 'UNIZIP', 8);
-check(validate($model, $winner, 'rotated-token') !== false, 'Cross-store logout changed state');
+fixtureCheck(fixtureValidate($model, $winner, 'rotated-token') !== false, 'Cross-store logout changed state');
 $model->deactivateToken('rotated-token', $winner, 'UNIZIP', 7);
-check(activate($model, $id, $loser, 'second-token')['success'], 'Freed slot not reusable');
-check(activate($model, $id, $winner, 'return-token')['code'] === 'device_limit', 'Inactive reactivation exceeded limit');
+fixtureCheck(fixtureActivate($model, $id, $loser, 'second-token')['success'], 'Freed slot not reusable');
+fixtureCheck(fixtureActivate($model, $id, $winner, 'return-token')['code'] === 'device_limit', 'Inactive reactivation exceeded limit');
 $db->query("UPDATE fixture_order SET order_status_id=0 WHERE order_id=30");
-check(validate($model, $loser, 'second-token') === false, 'Cancelled order accepted');
-check(activate($model, $id, $loser, 'cancel-token')['code'] === 'entitlement_inactive', 'Cancelled order activated');
+fixtureCheck(fixtureValidate($model, $loser, 'second-token') === false, 'Cancelled order accepted');
+fixtureCheck(fixtureActivate($model, $id, $loser, 'cancel-token')['code'] === 'entitlement_inactive', 'Cancelled order activated');
 $db->query("UPDATE fixture_order SET order_status_id=5 WHERE order_id=30");
-check(validate($model, $loser, 'second-token') !== false, 'Restored order denied');
+fixtureCheck(fixtureValidate($model, $loser, 'second-token') !== false, 'Restored order denied');
 $db->query("UPDATE fixture_order_product SET quantity=0 WHERE order_product_id=1");
-check(validate($model, $loser, 'second-token') === false, 'Zero quantity accepted');
+fixtureCheck(fixtureValidate($model, $loser, 'second-token') === false, 'Zero quantity accepted');
 $db->query("UPDATE fixture_order_product SET quantity=1 WHERE order_product_id=1");
 $db->query("UPDATE fixture_turkuaz_entitlement SET expires_at=DATE_SUB(NOW(),INTERVAL 1 DAY) WHERE entitlement_id=" . $id);
-check(validate($model, $loser, 'second-token') === false, 'Expired token accepted');
+fixtureCheck(fixtureValidate($model, $loser, 'second-token') === false, 'Expired token accepted');
 $db->query("UPDATE fixture_turkuaz_entitlement SET expires_at=DATE_ADD(NOW(),INTERVAL 1 DAY) WHERE entitlement_id=" . $id);
 $db->query("INSERT INTO fixture_turkuaz_entitlement_device (entitlement_id,customer_id,project_code,device_id,device_name,token_hash,status,activated_at,last_seen_at)
     SELECT entitlement_id,customer_id,project_code,device_id,device_name,'" . hash('sha256','duplicate-token') . "',0,NOW(),NOW()
     FROM fixture_turkuaz_entitlement_device WHERE entitlement_id=" . $id . " AND status=1");
-check(validate($model, $loser, 'second-token') === false, 'Ambiguous logical device accepted');
+fixtureCheck(fixtureValidate($model, $loser, 'second-token') === false, 'Ambiguous logical device accepted');
 try {
-    activate($model, $id, $loser, 'another-token');
+    fixtureActivate($model, $id, $loser, 'another-token');
     throw new LogicException('Duplicate activation accepted');
 } catch (RuntimeException $failure) {
-    check($failure->getMessage() === 'Ambiguous device record', 'Unexpected duplicate failure');
+    fixtureCheck($failure->getMessage() === 'Ambiguous device record', 'Unexpected duplicate failure');
 }
-check($db->query('SELECT COUNT(*) AS total FROM fixture_turkuaz_entitlement_device')->num_rows === 1, 'Lock release probe failed');
+fixtureCheck($db->query('SELECT COUNT(*) AS total FROM fixture_turkuaz_entitlement_device')->num_rows === 1, 'Lock release probe failed');
 echo "MariaDB license lifecycle integration PASS\n";
