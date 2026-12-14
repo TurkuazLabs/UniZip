@@ -131,6 +131,17 @@ public final class LicenseRepository {
             if (!values.keySet().equals(STATE_KEYS)) throw new IOException("Lisans kaydi gecersiz");
         }
         LicenseEdition edition = LicenseEdition.fromText(values.get("edition"));
+        // Never assign today's device or default endpoint to a credential-bearing
+        // record whose original binding was lost. Preserve it for explicit login.
+        if (edition == LicenseEdition.PRO
+                || !values.getOrDefault("access_token", "").isBlank()
+                || !values.getOrDefault("refresh_token", "").isBlank()
+                || !values.getOrDefault("customer_email", "").isBlank()) {
+            if (values.getOrDefault("device_id", "").isBlank()
+                    || values.getOrDefault("api_base_url", "").isBlank()) {
+                throw new IOException("Lisans kaydi kimlik alanlari eksik");
+            }
+        }
         // A truncated Pro record must not become a perpetual or default-grace license.
         if (edition == LicenseEdition.PRO) {
             String status = values.get("status");

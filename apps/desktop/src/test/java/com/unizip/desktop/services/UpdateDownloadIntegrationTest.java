@@ -166,7 +166,9 @@ final class UpdateDownloadIntegrationTest {
         SimpleYamlTool yaml = new SimpleYamlTool();
         return new UpdateService(new UpdateConfigRepository(yaml), new UpdateRepository(temp),
                 new UpdateApiTool(yaml), new VersionTool(), new ChecksumTool(),
-                new FeatureGateService(license, authority), config -> config.sourceFor("priority"));
+                new FeatureGateService(license,
+                        PaidFeatureAuthorizationService.sessionBound((feature, session) ->
+                                authority.isAuthorized(feature))), config -> config.sourceFor("priority"));
     }
 
     private HttpServer start(AtomicInteger requests) throws Exception {

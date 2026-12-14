@@ -50,11 +50,12 @@ final class FeatureGateServiceTest {
         LicenseRepository repo = activeRepository();
         AtomicBoolean authorized = new AtomicBoolean(true);
         AtomicInteger calls = new AtomicInteger();
-        FeatureGateService gate = new FeatureGateService(service(repo), feature -> {
-            calls.incrementAndGet();
-            assertEquals(AppFeature.PRIORITY_UPDATE_CHANNEL, feature);
-            return authorized.get();
-        });
+        FeatureGateService gate = new FeatureGateService(service(repo),
+                PaidFeatureAuthorizationService.sessionBound((feature, session) -> {
+                    calls.incrementAndGet();
+                    assertEquals(AppFeature.PRIORITY_UPDATE_CHANNEL, feature);
+                    return authorized.get();
+                }));
         assertTrue(gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
         authorized.set(false);
         assertFalse(gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
@@ -65,7 +66,9 @@ final class FeatureGateServiceTest {
     @Test
     void communityAndNullNeverInvokePaidAuthority() {
         FeatureGateService gate = new FeatureGateService(service(new LicenseRepository(temp)),
-                feature -> { throw new AssertionError("unexpected paid call"); });
+                PaidFeatureAuthorizationService.sessionBound((feature, session) -> {
+                    throw new AssertionError("unexpected paid call");
+                }));
         for (AppFeature feature : AppFeature.values()) {
             if (feature.minimumEdition() == LicenseEdition.COMMUNITY) {
                 assertDoesNotThrow(() -> gate.require(feature));
@@ -77,7 +80,9 @@ final class FeatureGateServiceTest {
     @Test
     void edtNeverInvokesPotentiallyBlockingPaidAuthority() throws Exception {
         FeatureGateService gate = new FeatureGateService(service(activeRepository()),
-                feature -> { throw new AssertionError("unexpected EDT call"); });
+                PaidFeatureAuthorizationService.sessionBound((feature, session) -> {
+                    throw new AssertionError("unexpected EDT call");
+                }));
         SwingUtilities.invokeAndWait(() -> {
             assertFalse(gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
             assertTrue(gate.isAllowed(AppFeature.ARCHIVE_CORE));
@@ -87,7 +92,9 @@ final class FeatureGateServiceTest {
     @Test
     void unavailableAuthorityDeniesPaidWithoutBreakingCommunity() throws Exception {
         FeatureGateService gate = new FeatureGateService(service(activeRepository()),
-                feature -> { throw new IllegalStateException("fixture unavailable"); });
+                PaidFeatureAuthorizationService.sessionBound((feature, session) -> {
+                    throw new IllegalStateException("fixture unavailable");
+                }));
         assertFalse(gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
         assertTrue(gate.isAllowed(AppFeature.AUTO_UPDATE));
         assertThrows(NullPointerException.class,
@@ -98,10 +105,11 @@ final class FeatureGateServiceTest {
     void signedOutOrForeignDeviceSessionNeverCallsPaidAuthority() throws Exception {
         LicenseRepository repo = LicenseRepositoryFixture.create(temp);
         AtomicInteger calls = new AtomicInteger();
-        FeatureGateService gate = new FeatureGateService(service(repo), feature -> {
-            calls.incrementAndGet();
-            return true;
-        });
+        FeatureGateService gate = new FeatureGateService(service(repo),
+                PaidFeatureAuthorizationService.sessionBound((feature, session) -> {
+                    calls.incrementAndGet();
+                    return true;
+                }));
         assertFalse(gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
         repo.save(activeState("foreign-device", "fixture-token"));
         assertFalse(gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
@@ -117,7 +125,8 @@ final class FeatureGateServiceTest {
             LicenseRepository repo = activeRepository();
             CountDownLatch entered = new CountDownLatch(1);
             CountDownLatch release = new CountDownLatch(1);
-            FeatureGateService gate = new FeatureGateService(service(repo), feature -> {
+            FeatureGateService gate = new FeatureGateService(service(repo),
+                    PaidFeatureAuthorizationService.sessionBound((feature, session) -> {
                 entered.countDown();
                 try {
                     return release.await(15, TimeUnit.SECONDS);
@@ -125,7 +134,7 @@ final class FeatureGateServiceTest {
                     Thread.currentThread().interrupt();
                     return false;
                 }
-            });
+            }));
             try (var executor = Executors.newSingleThreadExecutor()) {
                 var pending = executor.submit(() -> gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
                 try {
@@ -152,8 +161,40 @@ final class FeatureGateServiceTest {
                 LicenseStatus.ACTIVE, Instant.now(), null, 7, ""));
         LicenseService license = service(repo);
         assertFalse(license.isProUsable());
-        assertTrue(new FeatureGateService(license, feature -> true)
+        assertTrue(new FeatureGateService(license,
+                PaidFeatureAuthorizationService.sessionBound((feature, session) -> true))
                 .isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
+    }
+
+    @Test
+    void legacyUnboundPositiveDecisionIsNeverAccepted() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        FeatureGateService gate = new FeatureGateService(service(activeRepository()), feature -> {
+            calls.incrementAndGet();
+            return true;
+        });
+        assertFalse(gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
+        assertEquals(0, calls.get());
+    }
+
+    @Test
+    void adapterBoundToOldSessionDeniesNewAccountAndEndpoint() throws Exception {
+        LicenseRepository repo = activeRepository();
+        LicenseService license = service(repo);
+        PaidSessionContext original = new PaidSessionContext(license.currentState());
+        assertFalse(original.toString().contains("fixture-token"));
+        assertFalse(original.toString().contains(original.bindingId()));
+        FeatureGateService gate = new FeatureGateService(license,
+                PaidFeatureAuthorizationService.sessionBound((feature, session) ->
+                        original.bindingId().equals(session.bindingId())));
+        assertTrue(gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
+        repo.save(license.currentState().withRuntimeStatus(LicenseStatus.OFFLINE, "fixture"));
+        assertTrue(gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
+        repo.save(activeState(new DeviceFingerprintTool().deviceId(), "new-account-token"));
+        assertFalse(gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
+        repo.save(activeState(new DeviceFingerprintTool().deviceId(), "fixture-token")
+                .withApiBaseUrl("https://other.example.invalid"));
+        assertFalse(gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
     }
 
     private LicenseRepository activeRepository() throws Exception {

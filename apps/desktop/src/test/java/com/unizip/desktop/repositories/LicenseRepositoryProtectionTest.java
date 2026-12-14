@@ -144,6 +144,23 @@ final class LicenseRepositoryProtectionTest {
     }
 
     @Test
+    void legacyCredentialsWithoutOriginalEndpointOrDeviceNeverMigrate() throws Exception {
+        LicenseRepository repository = LicenseRepositoryFixture.create(temp);
+        for (String body : new String[]{
+                legacy().replace("  device_id: \"device\"\n", ""),
+                legacy().replace("device_id: \"device\"", "device_id: \"\""),
+                legacy().replace("  api_base_url: \"" + LicenseState.DEFAULT_API_BASE_URL + "\"\n", ""),
+                legacy().replace("api_base_url: \"" + LicenseState.DEFAULT_API_BASE_URL + "\"", "api_base_url: \"\""),
+                legacy().replace("edition: \"pro\"", "edition: \"community\"")
+                        .replace("  device_id: \"device\"\n", "")}) {
+            Files.writeString(repository.licensePath(), body);
+            assertThrows(IOException.class, () -> repository.snapshot("fallback", "fallback"));
+            assertFalse(repository.load("fallback", "fallback").hasToken());
+            assertEquals(body, Files.readString(repository.licensePath()));
+        }
+    }
+
+    @Test
     void explicitUnlimitedExpiryRemainsCompatible() throws Exception {
         LicenseRepository repository = LicenseRepositoryFixture.create(temp);
         Files.writeString(repository.licensePath(), legacy());

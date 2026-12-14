@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/services/Fea
 Amac: Community ve paid ozellik erisim sinirini dogrulamak
 Modul - Java
 Version: 0.3.1
-Aciklama: Fresh background authority ve local session revision guard
+Aciklama: Session-bound authority ve local session revision guard
 Bagimli Oldugu Katman: Service | Repo/Model
 */
 package com.unizip.desktop.services;
@@ -45,7 +45,7 @@ public final class FeatureGateService {
                 || SwingUtilities.isEventDispatchThread()) return null;
         try {
             LicenseRepository.Snapshot session = licenseService.capturePaidSession();
-            if (!paidAuthority.isAuthorized(feature)) return null;
+            if (!paidAuthority.isAuthorized(feature, new PaidSessionContext(session.state()))) return null;
             return licenseService.isPaidSessionCurrent(session) ? session : null;
         } catch (IOException | RuntimeException exception) {
             return null;
