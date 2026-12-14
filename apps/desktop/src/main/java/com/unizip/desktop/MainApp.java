@@ -1,10 +1,9 @@
 /*
-# 📄 Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/MainApp.java
-# 📌 Amac: UniZip Desktop uygulamasini baslatmak
-# 📌 Modul - FileType
-# Version: 0.3.0
-# Aciklama: Community default veya harici edition runtime service bundle ile lisans, update policy, Explorer CLI ve arsiv acma baglantilarini kurar
-
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/MainApp.java
+Amac: UniZip masaustu runtime bootstrap
+Modul - Java
+Version: 0.3.1
+Aciklama: Runtime identity Windows kayit servisine aktarilir; public ve private kompozisyon korunur
 Bagimli Oldugu Katman: Controller | Service | View
 */
 package com.unizip.desktop;
@@ -94,7 +93,8 @@ public final class MainApp {
         FlatLafTool flatLafTool = new FlatLafTool();
         flatLafTool.install(themeService.activeThemeMode());
         LanguageService languageService = new LanguageService(yamlTool, settingsRepository);
-        FileAssociationService fileAssociationService = new FileAssociationService(new WindowsRegistryTool());
+        FileAssociationService fileAssociationService = new FileAssociationService(
+                new WindowsRegistryTool(), runtimeServices.windowsAssociationIdentity());
         SettingsService settingsService = new SettingsService(settingsRepository, themeService, languageService, fileAssociationService);
         LogService logService = new LogService(new HistoryRepository());
         RecentArchiveService recentArchiveService = new RecentArchiveService(new RecentArchiveRepository());

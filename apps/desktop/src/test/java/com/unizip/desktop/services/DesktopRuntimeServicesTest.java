@@ -9,6 +9,8 @@ Bagimli Oldugu Katman: Test | Service
 package com.unizip.desktop.services;
 
 import com.unizip.desktop.models.AppFeature;
+import com.unizip.desktop.models.WindowsFileAssociationIdentity;
+import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -70,6 +72,21 @@ final class DesktopRuntimeServicesTest {
     void explicitNullPaidAuthorityIsRejected() {
         assertThrows(NullPointerException.class,
                 () -> new DesktopRuntimeServices(new CommunityUpdateSourcePolicyService(), null));
+    }
+
+    @Test
+    void explicitIdentityIsIndependentOfPaidAuthority() {
+        UpdateSourcePolicyService updates = new CommunityUpdateSourcePolicyService();
+        PaidFeatureAuthorizationService authority = PaidFeatureAuthorizationService.denyAll();
+        DesktopRuntimeServices runtime = new DesktopRuntimeServices(
+                updates, authority, Optional.of(WindowsFileAssociationIdentity.pro()));
+        assertSame(WindowsFileAssociationIdentity.pro(), runtime.windowsAssociationIdentity().orElseThrow());
+        assertSame(authority, runtime.paidFeatureAuthorizationService());
+        assertSame(WindowsFileAssociationIdentity.community(),
+                DesktopRuntimeServices.community().windowsAssociationIdentity().orElseThrow());
+        assertTrue(new DesktopRuntimeServices(updates, authority).windowsAssociationIdentity().isEmpty());
+        assertTrue(new DesktopRuntimeServices(updates).windowsAssociationIdentity().isEmpty());
+        assertThrows(NullPointerException.class, () -> new DesktopRuntimeServices(updates, authority, null));
     }
 
     @Test

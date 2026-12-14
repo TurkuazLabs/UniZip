@@ -3,16 +3,19 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/services/Des
 Amac: Edition bagimsiz runtime composition
 Modul - Java
 Version: 0.3.1
-Aciklama: Geriye uyumlu update policy ve istege bagli paid feature authority
+Aciklama: Geriye uyumlu runtime, paid authority ve acik Windows identity
 Bagimli Oldugu Katman: Service
 */
 package com.unizip.desktop.services;
 
+import com.unizip.desktop.models.WindowsFileAssociationIdentity;
 import java.util.Objects;
+import java.util.Optional;
 
 public record DesktopRuntimeServices(
         UpdateSourcePolicyService updateSourcePolicyService,
-        PaidFeatureAuthorizationService paidFeatureAuthorizationService
+        PaidFeatureAuthorizationService paidFeatureAuthorizationService,
+        Optional<WindowsFileAssociationIdentity> windowsAssociationIdentity
 ) {
     public DesktopRuntimeServices {
         updateSourcePolicyService = Objects.requireNonNull(
@@ -20,6 +23,14 @@ public record DesktopRuntimeServices(
                 "updateSourcePolicyService");
         paidFeatureAuthorizationService = Objects.requireNonNull(
                 paidFeatureAuthorizationService, "paidFeatureAuthorizationService");
+        windowsAssociationIdentity = Objects.requireNonNull(
+                windowsAssociationIdentity, "windowsAssociationIdentity");
+    }
+
+    // Older integrations retain executable-derived registration behavior.
+    public DesktopRuntimeServices(UpdateSourcePolicyService updateSourcePolicyService,
+                                  PaidFeatureAuthorizationService paidFeatureAuthorizationService) {
+        this(updateSourcePolicyService, paidFeatureAuthorizationService, Optional.empty());
     }
 
     // Preserve the existing public constructor and binary signature for older distributions.
@@ -29,6 +40,8 @@ public record DesktopRuntimeServices(
 
     public static DesktopRuntimeServices community() {
         return new DesktopRuntimeServices(
-                new CommunityUpdateSourcePolicyService());
+                new CommunityUpdateSourcePolicyService(),
+                PaidFeatureAuthorizationService.denyAll(),
+                Optional.of(WindowsFileAssociationIdentity.community()));
     }
 }

@@ -1,11 +1,10 @@
 /*
-# 📄 Dosya Yolu: apps/desktop/src/test/java/com/unizip/desktop/services/FileAssociationIdentityTest.java
-# 📌 Amac: Community ve Pro EXE'lerinin Windows uygulama kimliklerini birbirinin uzerine yazmadan ayirmasini test etmek
-# 📌 Modul - JUnit Java
-# Version: 0.3.2
-# Aciklama: Pro/Community ProgID, SupportedTypes, Capabilities, RegisteredApplications ve UserChoice regresyonu
-
-Bagimli Oldugu Katman: Service | Repo/Model | Tool
+Dosya Yolu: REPO_ROOT/apps/desktop/src/test/java/com/unizip/desktop/services/FileAssociationIdentityTest.java
+Amac: Windows aday uygulama identity regresyonlari
+Modul - Java
+Version: 0.3.1
+Aciklama: Legacy executable inference ve explicit identity ayrimi
+Bagimli Oldugu Katman: Test | Service | Repo/Model
 */
 package com.unizip.desktop.services;
 
@@ -18,6 +17,7 @@ import org.junit.jupiter.api.condition.OS;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -58,6 +58,30 @@ final class FileAssociationIdentityTest {
             restore(old);
             Files.deleteIfExists(pro);
             Files.deleteIfExists(community);
+            Files.deleteIfExists(folder);
+        }
+    }
+
+    @Test
+    void explicitRuntimeIdentityDoesNotChangeWhenLauncherIsRenamed() throws Exception {
+        Path folder = Files.createTempDirectory("unizip-explicit-identity-");
+        Path launcher = Files.createFile(folder.resolve("UniZip.exe"));
+        String old = System.getProperty("jpackage.app-path");
+        try {
+            System.setProperty("jpackage.app-path", launcher.toString());
+            FileAssociationService explicit = new FileAssociationService(new WindowsRegistryTool(),
+                    Optional.of(WindowsFileAssociationIdentity.pro()));
+            String script = explicit.buildRegistryScript(WindowsRegistryTool.ROOT_CURRENT_USER,
+                    List.of("zip"), "\"C:\\Apps\\UniZip.exe\" \"%1\"",
+                    "C:\\Apps\\UniZip.exe,0", false, false);
+            assertTrue(script.contains("Classes\\Applications\\UniZip.exe]"));
+            assertTrue(script.contains("Classes\\UniZip.Pro.Archive]"));
+            assertFalse(script.contains("[HKEY_CURRENT_USER\\Software\\Classes\\UniZip.Archive]"));
+            assertFalse(script.contains("UserChoice"));
+            assertFalse(script.contains("[-HKEY_CURRENT_USER"));
+        } finally {
+            restore(old);
+            Files.deleteIfExists(launcher);
             Files.deleteIfExists(folder);
         }
     }

@@ -1,10 +1,9 @@
 /*
-# 📄 Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/services/FileAssociationService.java
-# 📌 Amac: UniZip arsiv uzantilarini ve Windows sag tik menulerini Registry uzerinden yonetmek
-# 📌 Modul - FileType
-# Version: 0.1.57
-# Aciklama: UniZip ProgID, Explorer context menu, HKCU/HKLM .reg import ve CLI komut baglantilarini yazar
-
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/services/FileAssociationService.java
+Amac: Windows arsiv iliskilendirme ve Explorer kayitlarini yonetmek
+Modul - Java
+Version: 0.3.1
+Aciklama: Explicit runtime identity ve geriye uyumlu executable fallback
 Bagimli Oldugu Katman: Service | Tool | Repo/Model
 */
 package com.unizip.desktop.services;
@@ -24,6 +23,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Objects;
 import java.util.Set;
 
 public final class FileAssociationService {
@@ -32,9 +32,16 @@ public final class FileAssociationService {
     private static final String FILE_EXTS_KEY = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts";
 
     private final WindowsRegistryTool registryTool;
+    private final Optional<WindowsFileAssociationIdentity> configuredIdentity;
 
     public FileAssociationService(WindowsRegistryTool registryTool) {
-        this.registryTool = registryTool;
+        this(registryTool, Optional.empty());
+    }
+
+    public FileAssociationService(WindowsRegistryTool registryTool,
+                                  Optional<WindowsFileAssociationIdentity> configuredIdentity) {
+        this.registryTool = Objects.requireNonNull(registryTool, "registryTool");
+        this.configuredIdentity = Objects.requireNonNull(configuredIdentity, "configuredIdentity");
     }
 
     public boolean isWindows() {
@@ -446,7 +453,8 @@ public final class FileAssociationService {
     }
 
     private WindowsFileAssociationIdentity associationIdentity() {
-        return WindowsFileAssociationIdentity.forExecutable(applicationExecutableName());
+        return configuredIdentity.orElseGet(() ->
+                WindowsFileAssociationIdentity.forExecutable(applicationExecutableName()));
     }
 
     private String applicationExecutableName() {
