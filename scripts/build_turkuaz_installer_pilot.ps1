@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/build_turkuaz_installer_pilot.ps1
 # Amac: Self-contained UniZip app-image'i sabit TurkuazInstaller Community surumuyle pilot Setup EXE'ye paketlemek
 # Modul - PowerShell Tool
-# Version: 0.1.9
+# Version: 0.1.10
 # Aciklama: Imzasiz pilot, occupied target reddi, payload ve kullanici dosyasi koruma kaniti
 # Bagimli Oldugu Katman: Tool | Config
 
@@ -343,10 +343,13 @@ try {
 
     # Signed lifecycle uses a separate test package ID, isolated target/state,
     # and ephemeral in-memory CMS signing key. No test bundle is published.
-    & (Join-Path $PSScriptRoot 'test_turkuaz_signed_lifecycle.ps1') `
+    & pwsh -NoLogo -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'test_turkuaz_signed_lifecycle.ps1') `
         -InstallerCli $cli -PayloadDirectory $payloadRoot `
         -WorkDirectory (Join-Path $workRoot 'signed-lifecycle') `
         -EvidencePath (Join-Path $stage 'UniZip-SignedLifecycle-TEST.json')
+    if ($LASTEXITCODE -ne 0) {
+        throw "Signed lifecycle process failed (exit $LASTEXITCODE)."
+    }
     $signedEvidence = Get-Content -LiteralPath (Join-Path $stage 'UniZip-SignedLifecycle-TEST.json') -Raw | ConvertFrom-Json
     if (-not $signedEvidence.signed_lifecycle_verified) { throw 'Signed lifecycle evidence missing.' }
 
@@ -420,10 +423,12 @@ The existing UniZip portable release path remains authoritative.
 
     [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($outputRoot))
     Move-Item -LiteralPath $stage -Destination $outputRoot
-    Write-Host "UniZip TurkuazInstaller pilot verified: $outputRoot"
 }
 finally {
     if (Test-Path -LiteralPath $workRoot) {
         Remove-Item -LiteralPath $workRoot -Recurse -Force
     }
 }
+# Successful packaging and cleanup must not inherit a previous native denial.
+Write-Host "UniZip TurkuazInstaller pilot verified: $outputRoot"
+exit 0

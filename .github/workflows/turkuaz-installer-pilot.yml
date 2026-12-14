@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/.github/workflows/turkuaz-installer-pilot.yml
 # Amac: UniZip 0.3.1 icin self-contained TurkuazInstaller Community pilot artifact'i uretmek
 # Modul - GitHub Actions YAML
-# Version: 0.1.10
+# Version: 0.1.11
 # Aciklama: Birlesik desktop pilotu, kurulu launcher smoke ve payload kaniti; portable release degismez
 # Bagimli Oldugu Katman: Tool | Config
 
@@ -85,10 +85,11 @@ jobs:
       - name: Build and smoke TurkuazInstaller pilot
         shell: pwsh
         run: |
-          & ./scripts/build_turkuaz_installer_pilot.ps1 `
+          & pwsh -NoLogo -NoProfile -NonInteractive -File ./scripts/build_turkuaz_installer_pilot.ps1 `
             -InstallerCheckout '_turkuaz-installer' `
             -PayloadDirectory (Join-Path $env:RUNNER_TEMP 'unizip-app-image/UniZip') `
             -OutputDirectory 'dist-turkuaz-installer'
+          if ($LASTEXITCODE -ne 0) { throw "Pilot build process failed (exit $LASTEXITCODE)." }
 
       - name: Record installer evidence before upload
         shell: pwsh
@@ -107,8 +108,22 @@ jobs:
           }
           $signed = Get-Content -LiteralPath 'dist-turkuaz-installer/UniZip-SignedLifecycle-TEST.json' -Raw
           $signedRecord = $signed | ConvertFrom-Json
-          if (-not $signedRecord.signed_lifecycle_verified -or -not $signedRecord.test_only) {
-            throw 'Required signed lifecycle test evidence is missing.'
+          if ($signedRecord.signed_lifecycle_verified -isnot [bool] -or -not $signedRecord.signed_lifecycle_verified -or
+              $signedRecord.test_only -isnot [bool] -or -not $signedRecord.test_only -or
+              $signedRecord.package_id -cne 'unizip-lifecycle-test' -or
+              $signedRecord.same_application_binary -isnot [bool] -or -not $signedRecord.same_application_binary -or
+              $signedRecord.trust_store_installed_to_os -isnot [bool] -or $signedRecord.trust_store_installed_to_os -or
+              ($signedRecord.fixture_versions -join ',') -cne '0.3.1,0.3.2') {
+            throw 'Required signed lifecycle test evidence is missing or inconsistent.'
+          }
+          $requiredChecks = @('wrong_pin_rejected', 'install_verified', 'update_verified',
+              'corruption_rejected', 'repair_verified', 'rollback_verified', 'uninstall_verified',
+              'external_userdata_preserved')
+          foreach ($check in $requiredChecks) {
+            $property = $signedRecord.checks.PSObject.Properties[$check]
+            if ($null -eq $property -or $property.Value -isnot [bool] -or -not $property.Value) {
+              throw "Signed lifecycle check missing or failed: $check"
+            }
           }
           '## Signed lifecycle (isolated test certificate, not production)' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
           ('    ' + ($signed -replace '\r?\n', "`n    ")) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY

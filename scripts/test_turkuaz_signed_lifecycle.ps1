@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/test_turkuaz_signed_lifecycle.ps1
 # Amac: Izole CMS imzali iki sentetik UniZip paketinin yasam dongusunu dogrulamak
 # Modul - PowerShell Tool
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Gercek CLI, test-only key, wrong pin, update, repair, rollback, uninstall
 # Bagimli Oldugu Katman: Tool | Config
 
@@ -212,10 +212,13 @@ packages:
         trust_store_installed_to_os = $false
         checks = $checks
     }
-    $record | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $evidence -Encoding utf8
-    Write-Host 'SIGNED_TEST_LIFECYCLE_INSTALL_UPDATE_REPAIR_ROLLBACK_UNINSTALL_PASS'
 } finally {
     if ($null -ne $cert) { $cert.Dispose() }
     if ($null -ne $rsa) { $rsa.Dispose() }
     Remove-Item -LiteralPath $work -Recurse -Force
 }
+# All native exits (including expected denial) were checked individually.
+# Publish evidence only after cleanup, then return an explicit process result.
+$record | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $evidence -Encoding utf8
+Write-Host 'SIGNED_TEST_LIFECYCLE_INSTALL_UPDATE_REPAIR_ROLLBACK_UNINSTALL_PASS'
+exit 0
