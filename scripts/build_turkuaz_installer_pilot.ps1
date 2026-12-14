@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/build_turkuaz_installer_pilot.ps1
 # Amac: Self-contained UniZip app-image'i sabit TurkuazInstaller Community surumuyle pilot Setup EXE'ye paketlemek
 # Modul - PowerShell Tool
-# Version: 0.1.8
+# Version: 0.1.9
 # Aciklama: Imzasiz pilot, occupied target reddi, payload ve kullanici dosyasi koruma kaniti
 # Bagimli Oldugu Katman: Tool | Config
 
@@ -341,6 +341,15 @@ try {
     }
     Write-Host "UNMANAGED_USER_FILES_PRESERVED: $($preservationInventory.Count)"
 
+    # Signed lifecycle uses a separate test package ID, isolated target/state,
+    # and ephemeral in-memory CMS signing key. No test bundle is published.
+    & (Join-Path $PSScriptRoot 'test_turkuaz_signed_lifecycle.ps1') `
+        -InstallerCli $cli -PayloadDirectory $payloadRoot `
+        -WorkDirectory (Join-Path $workRoot 'signed-lifecycle') `
+        -EvidencePath (Join-Path $stage 'UniZip-SignedLifecycle-TEST.json')
+    $signedEvidence = Get-Content -LiteralPath (Join-Path $stage 'UniZip-SignedLifecycle-TEST.json') -Raw | ConvertFrom-Json
+    if (-not $signedEvidence.signed_lifecycle_verified) { throw 'Signed lifecycle evidence missing.' }
+
     $setupHash = (Get-FileHash -LiteralPath $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $packageHash = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
     [System.IO.File]::WriteAllText(
@@ -374,7 +383,8 @@ try {
         occupied_target_cases = 2
         occupied_foreign_file_count = $foreignPreservedCount
         occupied_installed_file_count = $installedPreservedCount
-        signed_update_repair_verified = $false
+        signed_update_repair_verified = $signedEvidence.signed_lifecycle_verified
+        signed_lifecycle_test_only = $true
         package_id = $packageId
         installer_version = $installerVersion
         installer_revision = $installerRevision

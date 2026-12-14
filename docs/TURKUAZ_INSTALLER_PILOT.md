@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/TURKUAZ_INSTALLER_PILOT.md
 Amac: UniZip TurkuazInstaller pilot ve kabul kaniti
 Modul - Markdown
-Version: 0.1.8
+Version: 0.1.9
 Aciklama: Pinli surumler, tum payload dogrulamasi ve pilot sinirlari
 Bagimli Oldugu Katman: Documentation | Tool | Config
 -->
@@ -56,4 +56,6 @@ tarafindan degistirilmez.
 Onceki PR #16 `a971dcb11bdafd32ed3b0e8a5c9945901e3ecdba` pilot CI 49168827939 PASS: 355 payload dosyasi, kurulu ZIP/checksum roundtrip ve kaldirma. PR #16 `3e1347779ca51317789d4ef18b67ecf63d75877e` pilot CI 49223116347 PASS: 355 payload ve dort sentetik kullanici dosyasi korundu. Yeni aday occupied-target fail-closed testlerini ekler; yeni CI sonucu gereklidir. Gercek kullanici profili, eski surum ustune upgrade, repair, rollback, gercek GUI/SmartScreen ve imza kabul testleri bu smoke testin kapsami disindadir. PR #16 birlesik desktop kaynaklari (ZIP #14, Explorer #7, lisans/update #15) bu pilotun payload'idir. Kurulu batch launcher smoke, interaktif Explorer registry/wizard kabulunun yerine gecmez. 
 ## Upgrade ve repair siniri
 
-Pinli TurkuazInstaller 0.2.23 `rust/crates/installer-cli/src/main.rs` ve `rust/crates/package-engine/src/unsigned_setup.rs` kontratinda `install-local-self --target NEW_DIRECTORY` mevcut hedefi reddeder. Bu imzasiz CLI icin upgrade/repair taklidi yapilmaz. Imzali `install-bundle` / `install-self` akislari `--trust-store`, `--data-root` ve `--operation install|update|repair|rollback` gerektirir. Gercek iki surumlu imzali bundle, izole test trust store ve migration kabul senaryosu ayri gelistirme kapisidir. GUI'nin opt-in recoverable replacement yolu bu CLI testine dahil degildir. `signed_update_repair_verified` false kalir. Mevcut hedefi silip yeniden kurma veya imza kontrolunu atlama yoktur.
+Pinli TurkuazInstaller 0.2.23 `rust/crates/installer-cli/src/main.rs` ve `rust/crates/package-engine/src/unsigned_setup.rs` kontratinda `install-local-self --target NEW_DIRECTORY` mevcut hedefi reddeder. Bu imzasiz CLI icin upgrade/repair taklidi yapilmaz. Imzali `install-bundle` / `install-self` akislari `--trust-store`, `--data-root` ve `--operation install|update|repair|rollback` gerektirir. Bu aday ayni gercek UniZip app-image'i ve farkli marker dosyasi ile iki sentetik paket surumu (0.3.1/0.3.2) hazirlar. Ayri `unizip-lifecycle-test` ID, gecici hedef/data-root ve yalniz bellek ici self-signed CMS test sertifikasi kullanir. Sertifika OS trust store'a eklenmez; DER SHA-256 pinli yerel trust policy kullanilir. Yanlis pin reddi, install, update, bozuk marker verify reddi, repair, rollback, uninstall ve disaridaki sentetik userdata korumasi zorunlu test edilir. Iki surum ayni binary kaynak revizyonudur; gercek onceki release migration veya production publisher signing iddiasi degildir. Test bundle ve private key artifact'a dahil edilmez; yalniz `UniZip-SignedLifecycle-TEST.json` kaniti kalir. Yeni CI sonucu gereklidir. GUI'nin opt-in recoverable replacement yolu bu CLI testine dahil degildir. `signed_update_repair_verified` yalniz tum imzali lifecycle testleri basarili tamamlaninca true olur. Mevcut hedefi silip yeniden kurma veya imza kontrolunu atlama yoktur.
+
+Onceki CI 49285772102 PASS: dolu hedef reddi sirasinda yabanci 1 dosya ve kurulu hedefteki 360 dosya/klasor envanteri degismedi; 355 managed dosya kaldirildi ve 4 sentetik kullanici dosyasi korundu.

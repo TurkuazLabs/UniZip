@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/.github/workflows/turkuaz-installer-pilot.yml
 # Amac: UniZip 0.3.1 icin self-contained TurkuazInstaller Community pilot artifact'i uretmek
 # Modul - GitHub Actions YAML
-# Version: 0.1.9
+# Version: 0.1.10
 # Aciklama: Birlesik desktop pilotu, kurulu launcher smoke ve payload kaniti; portable release degismez
 # Bagimli Oldugu Katman: Tool | Config
 
@@ -17,6 +17,7 @@ on:
       - "pom.xml"
       - "version.txt"
       - "scripts/build_turkuaz_installer_pilot.ps1"
+      - "scripts/test_turkuaz_signed_lifecycle.ps1"
       - "docs/TURKUAZ_INSTALLER_PILOT.md"
       - ".github/workflows/turkuaz-installer-pilot.yml"
 
@@ -100,9 +101,17 @@ jobs:
               $record.unmanaged_user_file_count -ne 4 -or
               -not $record.unsigned_occupied_target_refused -or $record.occupied_target_cases -ne 2 -or
               $record.occupied_foreign_file_count -ne 1 -or
-              $record.occupied_installed_file_count -lt ($record.payload_file_count + $record.unmanaged_user_file_count)) {
+              $record.occupied_installed_file_count -lt ($record.payload_file_count + $record.unmanaged_user_file_count) -or
+              -not $record.signed_update_repair_verified -or -not $record.signed_lifecycle_test_only) {
             throw 'Required install/uninstall payload evidence is missing.'
           }
+          $signed = Get-Content -LiteralPath 'dist-turkuaz-installer/UniZip-SignedLifecycle-TEST.json' -Raw
+          $signedRecord = $signed | ConvertFrom-Json
+          if (-not $signedRecord.signed_lifecycle_verified -or -not $signedRecord.test_only) {
+            throw 'Required signed lifecycle test evidence is missing.'
+          }
+          '## Signed lifecycle (isolated test certificate, not production)' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          ('    ' + ($signed -replace '\r?\n', "`n    ")) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
           '## Unsigned TurkuazInstaller pilot evidence' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
           ('    ' + ($metadata -replace '\r?\n', "`n    ")) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
 
