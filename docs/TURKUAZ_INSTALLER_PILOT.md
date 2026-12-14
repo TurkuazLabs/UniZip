@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/TURKUAZ_INSTALLER_PILOT.md
 Amac: UniZip TurkuazInstaller pilot ve kabul kaniti
 Modul - Markdown
-Version: 0.1.6
+Version: 0.1.7
 Aciklama: Pinli surumler, tum payload dogrulamasi ve pilot sinirlari
 Bagimli Oldugu Katman: Documentation | Tool | Config
 -->
@@ -28,7 +28,10 @@ tag olusturmaz ve GitHub Release yayinlamaz.
 - JRE dahil her payload dosyasinin kurulum sonrasi boyut ve SHA-256 karsilastirmasi.
 - Kurulu gercek `UniZip.exe --batch` ile ZIP olusturma, test, cikarma, roundtrip SHA-256 ve checksum sidecar dogrulama (her komut 60 saniye timeout).
 - Bundled runtime `release` metadata'si Java 21 ve JVM DLL kontrolu.
+- Kurulu launcher ile ayni ZIP adinda collision korumasi ve hatali checksum icin exit 2.
 - `uninstall-local` sonrasi her yonetilen payload dosyasinin yoklugunun kontrolu.
+- Kaldirma oncesi kurulum kokune ve `userdata` altina yazilan dort sentetik yonetilmeyen dosyanin kaldirma sonrasi byte/SHA-256 korunmasi.
+- `UniZip-UserPreservation-SHA256.json`: yalniz sentetik dosya envanteri, gercek kullanici verisi yok.
 - `UniZip-Payload-SHA256.json`: goreli dosya adi, byte ve SHA-256 envanteri.
 - Setup/paket metadata'sinda kaynak SHA, CI run, byte, mimari ve gercek Rust/Java surumleri.
 - CI action commit'leri ve Rust 1.100.0 (onceki basarili pilotta kullanilan surum) sabittir.
@@ -49,4 +52,4 @@ tarafindan degistirilmez.
 
 ## Acik kabul kapilari
 
-Bu adayda tum payload butunlugu ve kaldirma kaniti genisletilmistir. Yeni aday CI sonucu gereklidir. Kisisel dosya korumasi, eski surum ustune upgrade, repair, rollback, gercek GUI/SmartScreen ve imza kabul testleri bu smoke testin kapsami disindadir. PR #16 birlesik desktop kaynaklari (ZIP #14, Explorer #7, lisans/update #15) bu pilotun payload'idir. Kurulu batch launcher smoke, interaktif Explorer registry/wizard kabulunun yerine gecmez. Yeni pilot CI sonucu henuz yoktur.
+Onceki PR #16 `a971dcb11bdafd32ed3b0e8a5c9945901e3ecdba` pilot CI 49168827939 PASS: 355 payload dosyasi, kurulu ZIP/checksum roundtrip ve kaldirma. Yeni aday dort sentetik yonetilmeyen dosya korumasini ve negatif launcher testlerini zorunlu tutar; yeni CI sonucu gereklidir. Gercek kullanici profili, eski surum ustune upgrade, repair, rollback, gercek GUI/SmartScreen ve imza kabul testleri bu smoke testin kapsami disindadir. PR #16 birlesik desktop kaynaklari (ZIP #14, Explorer #7, lisans/update #15) bu pilotun payload'idir. Kurulu batch launcher smoke, interaktif Explorer registry/wizard kabulunun yerine gecmez. Yeni pilot CI sonucu henuz yoktur.

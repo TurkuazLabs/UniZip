@@ -1,8 +1,8 @@
 # Dosya Yolu: REPO_ROOT/scripts/build_turkuaz_installer_pilot.ps1
 # Amac: Self-contained UniZip app-image'i sabit TurkuazInstaller Community surumuyle pilot Setup EXE'ye paketlemek
 # Modul - PowerShell Tool
-# Version: 0.1.6
-# Aciklama: Imzasiz pilot, kurulu batch launcher, tum payload SHA-256 ve kaldirma kaniti
+# Version: 0.1.7
+# Aciklama: Imzasiz pilot, kurulu launcher, payload ve kullanici dosyasi koruma kaniti
 # Bagimli Oldugu Katman: Tool | Config
 
 [CmdletBinding()]
@@ -196,7 +196,7 @@ try {
     $expectedZip = Join-Path $launcherWork 'smoke.zip'
     [System.IO.File]::WriteAllText($sourceFile, 'UniZip installed launcher smoke', [System.Text.Encoding]::ASCII)
     function Invoke-InstalledBatch {
-        param([string]$Verb, [string]$InputPath)
+        param([string]$Verb, [string]$InputPath, [int]$ExpectedExit = 0)
         $process = Start-Process -FilePath $installedEntryPoint `
             -WorkingDirectory $launcherWork `
             -ArgumentList @('--batch', $Verb, ('"' + $InputPath + '"')) `
@@ -207,8 +207,8 @@ try {
                 $process.WaitForExit()
                 throw "Installed launcher timed out: $Verb"
             }
-            if ($process.ExitCode -ne 0) {
-                throw "Installed launcher failed: $Verb ($($process.ExitCode))"
+            if ($process.ExitCode -ne $ExpectedExit) {
+                throw "Installed launcher exit mismatch: $Verb expected=$ExpectedExit actual=$($process.ExitCode)"
             }
         } finally {
             $process.Dispose()
@@ -217,6 +217,13 @@ try {
     Invoke-InstalledBatch -Verb '--add-to-archive' -InputPath $sourceFile
     if (-not (Test-Path -LiteralPath $expectedZip -PathType Leaf)) {
         throw 'Installed launcher did not create the smoke ZIP.'
+    }
+    $firstZipHash = (Get-FileHash -LiteralPath $expectedZip -Algorithm SHA256).Hash
+    Invoke-InstalledBatch -Verb '--add-to-archive' -InputPath $sourceFile
+    $secondZip = Join-Path $launcherWork 'smoke (2).zip'
+    if (-not (Test-Path -LiteralPath $secondZip -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $expectedZip -Algorithm SHA256).Hash -cne $firstZipHash) {
+        throw 'Installed launcher archive collision did not preserve first archive.'
     }
     Invoke-InstalledBatch -Verb '--test' -InputPath $expectedZip
     Invoke-InstalledBatch -Verb '--extract-to-folder' -InputPath $expectedZip
@@ -234,8 +241,36 @@ try {
         throw 'Installed launcher did not create the SHA-256 sidecar.'
     }
     Invoke-InstalledBatch -Verb '--verify-checksum' -InputPath $sidecar
+    [System.IO.File]::WriteAllText($sidecar, (('0' * 64) + '  smoke.zip' + "`n"),
+        [System.Text.Encoding]::ASCII)
+    Invoke-InstalledBatch -Verb '--verify-checksum' -InputPath $sidecar -ExpectedExit 2
     Write-Host 'INSTALLED_UNIZIP_BATCH_ROUNDTRIP_AND_CHECKSUM_PASS'
 
+    # Synthetic user files are deliberately not part of the managed payload.
+    # Never use real account credentials, license tokens or user documents.
+    $userFixtures = [ordered]@{
+        'userdata\settings.yml' = "pilot: true`n"
+        'userdata\license.yml' = "edition: community`n"
+        'userdata\updates\personal-note.txt' = 'unmanaged update directory fixture'
+        'personal.txt' = 'unmanaged root file fixture'
+    }
+    $preservationInventory = @(
+        foreach ($relative in $userFixtures.Keys) {
+            $fixturePath = Join-Path $smokeTarget $relative
+            if (Test-Path -LiteralPath $fixturePath) {
+                throw "User preservation fixture would overwrite an existing file: $relative"
+            }
+            [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($fixturePath))
+            [System.IO.File]::WriteAllText($fixturePath, $userFixtures[$relative],
+                [System.Text.Encoding]::UTF8)
+            [pscustomobject][ordered]@{
+                path = $relative
+                bytes = (Get-Item -LiteralPath $fixturePath).Length
+                sha256 = (Get-FileHash -LiteralPath $fixturePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+        }
+    )
+    Assert-OrdinaryTree -Path $smokeTarget
     Invoke-Checked -Description 'UniZip pilot uninstall smoke' -Action {
         & $cli uninstall-local --package-id $packageId --target $smokeTarget --confirm-uninstall YES
     }
@@ -245,6 +280,18 @@ try {
         }
     }
     Write-Host "All $($payloadInventory.Count) managed payload files removed."
+    Assert-OrdinaryTree -Path $smokeTarget
+    foreach ($fixture in $preservationInventory) {
+        $remaining = Join-Path $smokeTarget $fixture.path
+        if (-not (Test-Path -LiteralPath $remaining -PathType Leaf)) {
+            throw "Uninstall removed an unmanaged user file: $($fixture.path)"
+        }
+        if ((Get-Item -LiteralPath $remaining).Length -ne $fixture.bytes -or
+                (Get-FileHash -LiteralPath $remaining -Algorithm SHA256).Hash.ToLowerInvariant() -cne $fixture.sha256) {
+            throw "Uninstall modified an unmanaged user file: $($fixture.path)"
+        }
+    }
+    Write-Host "UNMANAGED_USER_FILES_PRESERVED: $($preservationInventory.Count)"
 
     $setupHash = (Get-FileHash -LiteralPath $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $packageHash = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -271,6 +318,10 @@ try {
         java_build_runtime = $javaVersion
         bundled_java_release = $bundledJava[0]
         installed_launcher_smoke = $true
+        archive_collision_verified = $true
+        invalid_checksum_rejected = $true
+        unmanaged_user_files_preserved = $true
+        unmanaged_user_file_count = $preservationInventory.Count
         package_id = $packageId
         installer_version = $installerVersion
         installer_revision = $installerRevision
@@ -290,6 +341,9 @@ try {
     }
     ConvertTo-Json -InputObject $payloadInventory -Depth 4 | Set-Content `
         -LiteralPath (Join-Path $stage 'UniZip-Payload-SHA256.json') `
+        -Encoding utf8
+    ConvertTo-Json -InputObject $preservationInventory -Depth 4 | Set-Content `
+        -LiteralPath (Join-Path $stage 'UniZip-UserPreservation-SHA256.json') `
         -Encoding utf8
     $metadata | ConvertTo-Json | Set-Content `
         -LiteralPath (Join-Path $stage 'UniZip-TurkuazSetup-PILOT.json') `
