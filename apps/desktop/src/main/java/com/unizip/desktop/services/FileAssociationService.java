@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/services/Fil
 Amac: Windows arsiv iliskilendirme ve Explorer kayitlarini yonetmek
 Modul - Java
 Version: 0.3.1
-Aciklama: Explicit runtime identity ve geriye uyumlu executable fallback
+Aciklama: Explicit runtime identity, launcher sahipligi ve selective menu removal
 Bagimli Oldugu Katman: Service | Tool | Repo/Model
 */
 package com.unizip.desktop.services;
@@ -25,12 +25,15 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 
 public final class FileAssociationService {
     private static final String LEGACY_PROG_ID = WindowsFileAssociationIdentity.community().progId();
     private static final String REGISTERED_APPLICATIONS_KEY = "Software\\RegisteredApplications";
     private static final String FILE_EXTS_KEY = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts";
 
+    private static final String CLASSES_PREFIX = "Software\\Classes";
+    static final String MENU_OWNER_VALUE = "UniZipOwnerCommand";
     private final WindowsRegistryTool registryTool;
     private final Optional<WindowsFileAssociationIdentity> configuredIdentity;
 
@@ -103,16 +106,37 @@ public final class FileAssociationService {
         if (!registryTool.isWindows()) {
             throw new IllegalStateException("Explorer menu is available only on Windows");
         }
-        registryTool.importRegistryScript(buildContextMenuRemovalScript());
+        String script = buildContextMenuRemovalScript();
+        if (script.contains("[-")) {
+            registryTool.importRegistryScript(script);
+        }
     }
 
     // Package-private for side-effect-free registry ownership tests.
-    String buildContextMenuRemovalScript() {
+    String buildContextMenuRemovalScript() throws Exception {
+        return buildContextMenuRemovalScript(CLASSES_PREFIX);
+    }
+
+    String buildContextMenuRemovalScript(String classesPrefix) throws Exception {
+        return buildContextMenuRemovalScript(classesPrefix, key ->
+                registryTool.queryValue(WindowsRegistryTool.ROOT_CURRENT_USER, key, MENU_OWNER_VALUE));
+    }
+
+    // @dev-id UNIZIP-SHELL-OWNER-001
+    // Only delete roots explicitly stamped by this launcher. An unmarked legacy
+    // menu or a different install's marker is never sufficient proof of ownership.
+    // Read failures are treated like missing markers. This is cooperative ownership,
+    // not a security boundary or atomic compare-and-delete against external writers.
+    String buildContextMenuRemovalScript(String classesPrefix,
+            Function<String, Optional<String>> ownerReader) throws Exception {
         String root = registryRootName(WindowsRegistryTool.ROOT_CURRENT_USER);
         StringBuilder script = new StringBuilder("Windows Registry Editor Version 5.00\r\n\r\n");
-        clearOldContextMenus(script, root);
+        String expected = buildOpenCommand();
         for (String key : contextMenuRegistryKeys()) {
-            deleteKey(script, root, key);
+            String resolvedKey = classesPrefix + key.substring(CLASSES_PREFIX.length());
+            if (ownerReader.apply(resolvedKey).filter(expected::equals).isPresent()) {
+                deleteKey(script, root, resolvedKey);
+            }
         }
         return script.toString();
     }
@@ -126,7 +150,7 @@ public final class FileAssociationService {
     }
 
     public ExplorerMenuStatus contextMenuStatusForCurrentUser() {
-        return contextMenuStatus("Software\\Classes");
+        return contextMenuStatus(CLASSES_PREFIX);
     }
 
     // Allow Windows integration tests to check an isolated HKCU registry tree.
@@ -150,7 +174,12 @@ public final class FileAssociationService {
             return ExplorerMenuStatus.REPAIR_REQUIRED;
         }
         try {
-            boolean healthy = commandMatches(classesPrefix,
+            String expectedOwner = buildOpenCommand();
+            boolean ownsAll = contextMenuRegistryKeys().stream().allMatch(key ->
+                    registryTool.queryValue(WindowsRegistryTool.ROOT_CURRENT_USER,
+                            classesPrefix + key.substring(CLASSES_PREFIX.length()), MENU_OWNER_VALUE)
+                            .filter(expectedOwner::equals).isPresent());
+            boolean healthy = ownsAll && commandMatches(classesPrefix,
                     "SystemFileAssociations\\.zip\\shell\\UniZip\\shell\\open\\command",
                     buildOpenCommand())
                     && commandMatches(classesPrefix,
@@ -236,6 +265,11 @@ public final class FileAssociationService {
                 buildCommand("--hash-crc32", "%1"));
         addGroupedInputMenu(script, root,
                 "Software\\Classes\\Directory\\shell\\UniZip.Compress", icon, addCommand);
+        // Explicit install/repair transfers the shared classic menu to this launcher.
+        String owner = buildOpenCommand();
+        for (String key : contextMenuRegistryKeys()) {
+            addString(script, root, key, MENU_OWNER_VALUE, owner);
+        }
         return script.toString();
     }
 

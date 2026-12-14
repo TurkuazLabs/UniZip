@@ -128,14 +128,28 @@ class FileAssociationContextMenuTest {
     }
 
     @Test
-    void uninstallOnlyDeletesUnizipOwnedVerbsAndNeverTouchesAssociations() {
-        String script = service.buildContextMenuRemovalScript();
+    void uninstallOnlyDeletesUnizipOwnedVerbsAndNeverTouchesAssociations() throws Exception {
+        String owner = service.buildContextMenuScript();
+        String markerSection = owner.substring(owner.indexOf("\"" + FileAssociationService.MENU_OWNER_VALUE + "\"="));
+        String escaped = markerSection.substring(markerSection.indexOf('=') + 2, markerSection.indexOf("\r\n"));
+        String actual = escaped.substring(0, escaped.length() - 1)
+                .replace("\\\"", "\"").replace("\\\\", "\\");
+        String script = service.buildContextMenuRemovalScript("Software\\Classes",
+                key -> java.util.Optional.of(actual));
         assertTrue(script.contains("[-HKEY_CURRENT_USER\\Software\\Classes\\SystemFileAssociations\\.zip\\shell\\UniZip]"));
         assertTrue(script.contains("[-HKEY_CURRENT_USER\\Software\\Classes\\*\\shell\\UniZip.Compress]"));
         assertTrue(script.contains("[-HKEY_CURRENT_USER\\Software\\Classes\\Directory\\shell\\UniZip.Compress]"));
         assertFalse(script.contains("[-HKEY_CURRENT_USER\\Software\\Classes\\.zip]"));
         assertFalse(script.contains("\\UserChoice"));
         assertFalse(script.contains("[-HKEY_LOCAL_MACHINE"));
+    }
+
+    @Test
+    void missingOrForeignOwnershipNeverDeletesSharedOrLegacyMenus() throws Exception {
+        String script = service.buildContextMenuRemovalScript("Software\\Classes",
+                key -> key.contains(".zip") ? java.util.Optional.of("foreign-launcher")
+                        : java.util.Optional.empty());
+        assertFalse(script.contains("[-"));
     }
 
     @Test
