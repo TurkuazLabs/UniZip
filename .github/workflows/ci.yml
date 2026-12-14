@@ -49,6 +49,19 @@ jobs:
   opencart-ci:
     name: OpenCart Extension Verify
     runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: fixture-root
+          MARIADB_DATABASE: unizip_ci
+          MARIADB_USER: unizip_ci
+          MARIADB_PASSWORD: fixture-only
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
 
     steps:
       - name: Checkout
@@ -58,6 +71,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
+          extensions: mysqli
           tools: none
 
       - name: PHP Syntax Check
@@ -66,6 +80,14 @@ jobs:
 
       - name: OpenCart Customer Login Contract Smoke
         run: php extensions/opencart/turkuaz-entitlement-api/tests/login_contract_smoke.php
+
+      - name: MariaDB License Lifecycle Integration
+        timeout-minutes: 3
+        env:
+          UNIZIP_DB_TEST: '1'
+          UNIZIP_DB_PORT: ${{ job.services.mariadb.ports[3306] }}
+          UNIZIP_DB_PASSWORD: fixture-only
+        run: php extensions/opencart/turkuaz-entitlement-api/tests/database_lifecycle_integration.php
 
       - name: Build OCMOD Package
         run: python3 scripts/build-opencart-extension.py
