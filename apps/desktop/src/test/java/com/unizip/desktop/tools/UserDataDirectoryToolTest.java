@@ -65,7 +65,7 @@ final class UserDataDirectoryToolTest {
         assertEquals(data.resolve("updates"), new UpdateRepository(data).downloadsDirectory());
         try (var files = Files.list(data)) {
             assertEquals(java.util.Set.of("settings.yml", "history.log", "recent-archives.yml",
-                    "license.yml", "update-state.yml", "history.log.lock", "recent-archives.yml.lock"),
+                    "license.yml", "update-state.yml", "history.log.lock", "recent-archives.yml.lock", "settings.yml.lock"),
                     files.map(path -> path.getFileName().toString()).collect(java.util.stream.Collectors.toSet()));
         }
     }

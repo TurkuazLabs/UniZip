@@ -1,10 +1,9 @@
 /*
-# 📄 Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/services/SettingsService.java
-# 📌 Amac: Ayarlar ekraninin tema, dil, editor, klasor, sistem ve Registry iliskilendirme tercihlerini yonetmek
-# 📌 Modul - FileType
-# Version: 0.1.57
-# Aciklama: UniZip sekmeli ayarlar ekraninin is kurallarini, working folder cozumlemesini ve dosya iliskilendirmeyi toplar
-
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/services/SettingsService.java
+Amac: Ayarlar ve Windows iliskilendirme tercihlerini yonetmek
+Modul - Java Service
+Version: 0.3.1
+Aciklama: UI-only tercihleri repository snapshot transaction ile saklar
 Bagimli Oldugu Katman: Service | Repo/Model | Config | Language | View
 */
 package com.unizip.desktop.services;
@@ -110,29 +109,9 @@ public final class SettingsService {
     public boolean useLargeMemoryPages() { return settingsRepository.readUseLargeMemoryPages(); }
 
     public void saveUiPreferences(String themeId, String languageId) throws Exception {
-        savePreferences(
-                themeId,
-                languageId,
-                openTextOnDoubleClick(),
-                textEditorCommand(),
-                editableTextExtensionsRaw(),
-                openImageOnDoubleClick(),
-                imageEditorCommand(),
-                editableImageExtensionsRaw(),
-                archiveFileExtensionsRaw(),
-                contextMenuEnabled(),
-                groupContextMenu(),
-                blockRootFolderDuplication(),
-                workingFolderMode(),
-                workingFolderCustomPath(),
-                viewerCommand(),
-                diffCommand(),
-                showParentFolderItem(),
-                showExactSizes(),
-                selectFullRow(),
-                showSystemMenu(),
-                useLargeMemoryPages()
-        );
+        settingsRepository.saveUiSettings(themeId, languageId);
+        themeService.activateTheme(themeId);
+        languageService.activateLanguage(languageId);
     }
 
     public void savePreferences(

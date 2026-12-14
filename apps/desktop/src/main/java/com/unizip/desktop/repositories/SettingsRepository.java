@@ -3,13 +3,16 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/repositories
 Amac: SettingsRepository kullanici durumunu saklamak
 Modul - Java
 Version: 0.3.1
-Aciklama: Explicit ortak userdata dizini; eski constructor uyumlu
+Aciklama: Atomik kayit, process lock ve tutarli partial UI snapshot
 Bagimli Oldugu Katman: Repo/Model | Config
 */
 package com.unizip.desktop.repositories;
 
 import java.io.IOException;
 import com.unizip.desktop.tools.AtomicUserDataWriteTool;
+import com.unizip.desktop.tools.UserDataFileLockTool;
+import java.nio.file.LinkOption;
+import java.util.List;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -76,32 +79,94 @@ public final class SettingsRepository {
     public boolean readUseLargeMemoryPages() { return readBoolean("use_large_memory_pages", DEFAULT_USE_LARGE_MEMORY_PAGES); }
 
     public void saveUiSettings(String themeId, String languageId) throws IOException {
-        saveSettings(
+        UserDataFileLockTool.runLocked(settingsPath, () ->
+                saveUiSettingsLocked(readSnapshotForMutation(), themeId, languageId));
+    }
+
+    private void saveUiSettingsLocked(List<String> snapshot, String themeId, String languageId) throws IOException {
+        saveSettingsLocked(
                 themeId,
                 languageId,
-                readOpenTextOnDoubleClick(),
-                readTextEditorCommand(),
-                readEditableTextExtensions(),
-                readOpenImageOnDoubleClick(),
-                readImageEditorCommand(),
-                readEditableImageExtensions(),
-                readArchiveFileExtensions(),
-                readContextMenuEnabled(),
-                readGroupContextMenu(),
-                readBlockRootFolderDuplication(),
-                readWorkingFolderMode(),
-                readWorkingFolderCustomPath(),
-                readViewerCommand(),
-                readDiffCommand(),
-                readShowParentFolderItem(),
-                readShowExactSizes(),
-                readSelectFullRow(),
-                readShowSystemMenu(),
-                readUseLargeMemoryPages()
+                readScalarValue(snapshot, "open_text_on_double_click").map(Boolean::parseBoolean).orElse(DEFAULT_OPEN_TEXT_ON_DOUBLE_CLICK),
+                readScalarValue(snapshot, "text_editor_command").filter(value -> !value.isBlank()).orElse(DEFAULT_TEXT_EDITOR_COMMAND),
+                readScalarValue(snapshot, "editable_text_extensions").filter(value -> !value.isBlank()).orElse(DEFAULT_EDITABLE_TEXT_EXTENSIONS),
+                readScalarValue(snapshot, "open_image_on_double_click").map(Boolean::parseBoolean).orElse(DEFAULT_OPEN_IMAGE_ON_DOUBLE_CLICK),
+                readScalarValue(snapshot, "image_editor_command").filter(value -> !value.isBlank()).orElse(DEFAULT_IMAGE_EDITOR_COMMAND),
+                readScalarValue(snapshot, "editable_image_extensions").filter(value -> !value.isBlank()).orElse(DEFAULT_EDITABLE_IMAGE_EXTENSIONS),
+                readScalarValue(snapshot, "archive_file_extensions").filter(value -> !value.isBlank()).orElse(DEFAULT_ARCHIVE_FILE_EXTENSIONS),
+                readScalarValue(snapshot, "context_menu_enabled").map(Boolean::parseBoolean).orElse(DEFAULT_CONTEXT_MENU_ENABLED),
+                readScalarValue(snapshot, "group_context_menu").map(Boolean::parseBoolean).orElse(DEFAULT_GROUP_CONTEXT_MENU),
+                readScalarValue(snapshot, "block_root_folder_duplication").map(Boolean::parseBoolean).orElse(DEFAULT_BLOCK_ROOT_FOLDER_DUPLICATION),
+                readScalarValue(snapshot, "working_folder_mode").filter(value -> !value.isBlank()).orElse(DEFAULT_WORKING_FOLDER_MODE),
+                readScalarValue(snapshot, "working_folder_custom_path").orElse(DEFAULT_WORKING_FOLDER_CUSTOM_PATH),
+                readScalarValue(snapshot, "viewer_command").orElse(DEFAULT_VIEWER_COMMAND),
+                readScalarValue(snapshot, "diff_command").orElse(DEFAULT_DIFF_COMMAND),
+                readScalarValue(snapshot, "show_parent_folder_item").map(Boolean::parseBoolean).orElse(DEFAULT_SHOW_PARENT_FOLDER_ITEM),
+                readScalarValue(snapshot, "show_exact_sizes").map(Boolean::parseBoolean).orElse(DEFAULT_SHOW_EXACT_SIZES),
+                readScalarValue(snapshot, "select_full_row").map(Boolean::parseBoolean).orElse(DEFAULT_SELECT_FULL_ROW),
+                readScalarValue(snapshot, "show_system_menu").map(Boolean::parseBoolean).orElse(DEFAULT_SHOW_SYSTEM_MENU),
+                readScalarValue(snapshot, "use_large_memory_pages").map(Boolean::parseBoolean).orElse(DEFAULT_USE_LARGE_MEMORY_PAGES)
         );
     }
 
+    private List<String> readSnapshotForMutation() throws IOException {
+        if (Files.notExists(settingsPath, LinkOption.NOFOLLOW_LINKS)) {
+            return List.of();
+        }
+        if (!Files.isRegularFile(settingsPath, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Settings state must be a regular file");
+        }
+        return Files.readAllLines(settingsPath, StandardCharsets.UTF_8);
+    }
+
     public void saveSettings(
+            String themeId,
+            String languageId,
+            boolean openTextOnDoubleClick,
+            String textEditorCommand,
+            String editableTextExtensions,
+            boolean openImageOnDoubleClick,
+            String imageEditorCommand,
+            String editableImageExtensions,
+            String archiveFileExtensions,
+            boolean contextMenuEnabled,
+            boolean groupContextMenu,
+            boolean blockRootFolderDuplication,
+            String workingFolderMode,
+            String workingFolderCustomPath,
+            String viewerCommand,
+            String diffCommand,
+            boolean showParentFolderItem,
+            boolean showExactSizes,
+            boolean selectFullRow,
+            boolean showSystemMenu,
+            boolean useLargeMemoryPages
+    ) throws IOException {
+        UserDataFileLockTool.runLocked(settingsPath, () -> saveSettingsLocked(
+                themeId,
+                languageId,
+                openTextOnDoubleClick,
+                textEditorCommand,
+                editableTextExtensions,
+                openImageOnDoubleClick,
+                imageEditorCommand,
+                editableImageExtensions,
+                archiveFileExtensions,
+                contextMenuEnabled,
+                groupContextMenu,
+                blockRootFolderDuplication,
+                workingFolderMode,
+                workingFolderCustomPath,
+                viewerCommand,
+                diffCommand,
+                showParentFolderItem,
+                showExactSizes,
+                selectFullRow,
+                showSystemMenu,
+                useLargeMemoryPages));
+    }
+
+    private void saveSettingsLocked(
             String themeId,
             String languageId,
             boolean openTextOnDoubleClick,
@@ -164,12 +229,29 @@ public final class SettingsRepository {
         AtomicUserDataWriteTool.writeUtf8(settingsPath, content);
     }
 
-    public void saveActiveThemeId(String themeId) throws IOException { saveUiSettings(themeId, readActiveLanguageId().orElse(DEFAULT_LANGUAGE_ID)); }
-    public void saveActiveLanguageId(String languageId) throws IOException { saveUiSettings(readActiveThemeId().orElse(DEFAULT_THEME_ID), languageId); }
+    public void saveActiveThemeId(String themeId) throws IOException {
+        UserDataFileLockTool.runLocked(settingsPath, () -> {
+            List<String> snapshot = readSnapshotForMutation();
+            saveUiSettingsLocked(snapshot, themeId,
+                    readScalarValue(snapshot, "language").orElse(DEFAULT_LANGUAGE_ID));
+        });
+    }
+
+    public void saveActiveLanguageId(String languageId) throws IOException {
+        UserDataFileLockTool.runLocked(settingsPath, () -> {
+            List<String> snapshot = readSnapshotForMutation();
+            saveUiSettingsLocked(snapshot,
+                    readScalarValue(snapshot, "theme").orElse(DEFAULT_THEME_ID), languageId);
+        });
+    }
 
     public void ensureDefaults() throws IOException {
-        if (!Files.exists(settingsPath)) {
-            saveSettings(
+        UserDataFileLockTool.runLocked(settingsPath, this::ensureDefaultsLocked);
+    }
+
+    private void ensureDefaultsLocked() throws IOException {
+        if (Files.notExists(settingsPath, LinkOption.NOFOLLOW_LINKS)) {
+            saveSettingsLocked(
                     DEFAULT_THEME_ID,
                     DEFAULT_LANGUAGE_ID,
                     DEFAULT_OPEN_TEXT_ON_DOUBLE_CLICK,
@@ -205,18 +287,21 @@ public final class SettingsRepository {
 
     private Optional<String> readScalarValue(String key) {
         if (!Files.exists(settingsPath)) { return Optional.empty(); }
-        String prefix = key + ":";
         try {
-            return Files.readAllLines(settingsPath, StandardCharsets.UTF_8)
-                    .stream()
-                    .map(String::trim)
-                    .filter(line -> line.startsWith(prefix))
-                    .map(line -> line.substring(prefix.length()).trim())
-                    .map(this::cleanValue)
-                    .findFirst();
+            return readScalarValue(Files.readAllLines(settingsPath, StandardCharsets.UTF_8), key);
         } catch (IOException exception) {
             return Optional.empty();
         }
+    }
+
+    private Optional<String> readScalarValue(List<String> snapshot, String key) {
+        String prefix = key + ":";
+        return snapshot.stream()
+                .map(String::trim)
+                .filter(line -> line.startsWith(prefix))
+                .map(line -> line.substring(prefix.length()).trim())
+                .map(this::cleanValue)
+                .findFirst();
     }
 
     private String safeValue(String value, String fallback) {

@@ -142,3 +142,7 @@ Settings, recent archives, legacy license ve update state dosyalari ayni dizinde
 ### Cross-process userdata locks (P0.11.5)
 
 Recent archive add/prune/clear ve history append/clear islemleri ayri kalici `.lock` sidecar dosyalari uzerinde OS file lock ile serilestirilir. Recent read-modify-write tek lock kapsami icindedir; okunamayan dosya sessizce bos listeyle overwrite edilmez. 3 saniyelik acquisition timeout ve interrupt handling vardir; lock silinmez (inode race onlenir). History hata davranisi onceki best-effort sozlesmesidir; timeout log kaybina neden olabilir. Islem kilidi cooperative'dir; eski binary, harici editor, untrusted parent path veya network filesystem icin tam garanti yoktur. Settings snapshot, legacy license stale-session ve update state RMW ayri kapilardir. Iki gercek child JVM ve thread contention regresyonlari CI kabulune tabidir.
+
+### Settings snapshot transaction (P0.11.6)
+
+Settings full save, defaults ve partial UI/theme/language save ayni `settings.yml.lock` OS lock altinda calisir. Partial mutation tek strict UTF-8 snapshot okur; diger alanlar eski schema ile korunur, I/O hatasinda default overwrite olmaz. SettingsService UI-only yolunun diger ayarlari yeniden okuyup full save yapmasi kaldirildi. Full preference form save hala explicit full replacement (last writer wins); eski form snapshot conflict detection yoktur. Bilinmeyen YAML alanlari onceki serializer gibi korunmaz. Legacy license session CAS ve cross-process cache refresh ayri guvenlik kapisidir; network beklerken global lock tutulmayacaktir.
