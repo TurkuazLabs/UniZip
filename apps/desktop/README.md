@@ -86,7 +86,7 @@ scripts\run-ci-local.bat
 
 ## Lisans
 
-UniZip, OpenCart 3.x Turkuaz Entitlement API ile email/sifre girisi yapar. Sifre saklanmaz; token ve cihaz bilgisi `userdata/license.yml` icinde tutulur.
+UniZip, OpenCart 3.x Turkuaz Entitlement API ile email/sifre girisi yapar. Sifre saklanmaz; Windows gelistirme adayinda lisans kaydi `userdata/license.yml` icinde DPAPI ile korunur (P0.11.9).
 
 ## ZIP guvenlik gelistirme adayi (yayinlanmadi)
 
@@ -154,3 +154,7 @@ Settings full save, defaults ve partial UI/theme/language save ayni `settings.ym
 ### Lisans transport guvenligi (P0.11.8 - ilk paket)
 
 Production lisans istemcisi yalniz HTTPS kabul eder; userinfo, fragment, gecersiz host/port ve tanimsiz query reddedilir. OpenCart route/login/validate/logout sozlesmesi korunur. HTTP redirect takip edilmez, TLS dogrulama hatasi offline grace olayi olarak siniflandirilmaz. Gecersiz endpoint kaydi mevcut oturumu degistirmez. Sentetik concurrency testleri sadece package-private 127.0.0.1 HTTP fixture kullanir; production constructor HTTP kabul etmez. Trust store ve hostname dogrulamasi Java varsayilanidir; certificate pinning eklenmedi. Yerel plaintext token, signed entitlement ve remote session race bu pakette degismez. GOAL: kimlik bilgilerinin guvensiz transport ile gonderilmesini engellemek; ACCEPTANCE: endpoint negatif testleri, OpenCart route uyumu, CAS regresyonu; BLOCKERS: OS secret store migration ve gercek TLS entegrasyon testi; NON-GOALS: yeni API/launcher veya release.
+
+### Yerel lisans record korumasi (P0.11.9 - gelistirme adayi)
+
+Windows current-user DPAPI (CRYPTPROTECT_UI_FORBIDDEN, machine scope yok) ile tum legacy lisans kaydi tek versioned `dpapi-v1` envelope icinde saklanir. JNA platform 5.19.0 Maven runtime dependency olarak sabitlenir; mevcut dependency:copy-dependencies paket akisi korunur. Kayit eski plaintext credential/Pro state iceriyorsa ayni license.yml.lock altinda guncel baytlar tekrar okunur ve atomik olarak migrate edilir; basarisiz koruma eski dosyayi degistirmez ve load Community'ye duser. Yeni Windows yazimlarinin tamami korunur; Windows disinda credential/Pro persist reddedilir, bos Community state calismaya devam eder. Bilinmeyen, bozuk, duplicate veya mixed envelope fail-closed; otomatik overwrite/reset yoktur. Yeni format eski binary tarafindan okunamaz; ortak userdata kullanan eski binary ile paralel calisma/rollback ve baska Windows profiline tasima oncesi tekrar giris ve kontrollu migration gerekir. DPAPI ayni Windows kullanicisi olarak calisan zararli kod veya kullanici tarafindan uretilen sahte entitlement'a karsi server signature degildir; eski disk kopyalari guvenli silinmez, signed Pro lease ve server oturumlari degismez. Windows disi secure store, bozuk kayit icin explicit recovery UX, gercek profil/cross-user testleri, dependency SCA/SBOM ve private Pro paket uyumu acik kapilardir. GOAL: mevcut lisans akisini koruyarak credential'lari disk uzerinde korumak; ACCEPTANCE: gercek DPAPI roundtrip, migration, hata korumasi, CAS regresyonu; NON-GOALS: yeni giris noktasi, release veya server authority degisikligi.

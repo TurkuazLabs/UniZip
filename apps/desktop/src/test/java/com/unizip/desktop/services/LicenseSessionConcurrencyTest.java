@@ -13,6 +13,7 @@ import com.unizip.desktop.models.LicenseEdition;
 import com.unizip.desktop.models.LicenseState;
 import com.unizip.desktop.models.LicenseStatus;
 import com.unizip.desktop.repositories.LicenseRepository;
+import com.unizip.desktop.repositories.LicenseRepositoryFixture;
 import com.unizip.desktop.tools.DeviceFingerprintTool;
 import com.unizip.desktop.tools.LicenseApiFixture;
 import java.io.IOException;
@@ -45,7 +46,7 @@ final class LicenseSessionConcurrencyTest {
 
     @Test
     void endpointChangeClearsCredentialsAndSameEndpointIsNoOp() throws Exception {
-        LicenseRepository repo = new LicenseRepository(temp);
+        LicenseRepository repo = LicenseRepositoryFixture.create(temp);
         repo.save(active("https://old.example.invalid", "old-token"));
         LicenseService service = service(repo);
         assertTrue(service.saveApiBaseUrl("https://old.example.invalid").hasToken());
@@ -61,8 +62,8 @@ final class LicenseSessionConcurrencyTest {
 
     @Test
     void evenIdenticalReplacementInvalidatesOldSnapshot() throws Exception {
-        LicenseRepository first = new LicenseRepository(temp);
-        LicenseRepository second = new LicenseRepository(temp);
+        LicenseRepository first = LicenseRepositoryFixture.create(temp);
+        LicenseRepository second = LicenseRepositoryFixture.create(temp);
         LicenseState state = active("https://example.invalid", "old-token");
         first.save(state);
         LicenseRepository.Snapshot old = first.snapshot("device", "name");
@@ -95,10 +96,10 @@ final class LicenseSessionConcurrencyTest {
             server.start();
             try {
                 String endpoint = "http://127.0.0.1:" + server.getAddress().getPort();
-                LicenseRepository repo = new LicenseRepository(temp);
+                LicenseRepository repo = LicenseRepositoryFixture.create(temp);
                 repo.save(active(endpoint, "old-token"));
                 LicenseService old = service(repo);
-                LicenseService newer = service(new LicenseRepository(temp));
+                LicenseService newer = service(LicenseRepositoryFixture.create(temp));
                 Future<LicenseState> pending = client.submit(() -> startup
                         ? new LicenseGuardService(old).refreshAtStartup() : old.validateOnline());
                 assertTrue(entered.await(10, TimeUnit.SECONDS));

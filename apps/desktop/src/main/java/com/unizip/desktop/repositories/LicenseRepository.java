@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/repositories
 Amac: Lisans durumunu saklamak
 Modul - Java
 Version: 0.3.1
-Aciklama: Atomik CAS oturum kaydi ve unique revision ile stale response reddi
+Aciklama: Atomik CAS, DPAPI record envelope ve kilitli legacy migration
 Bagimli Oldugu Katman: Repo/Model | Config
 */
 package com.unizip.desktop.repositories;
@@ -15,6 +15,9 @@ import com.unizip.desktop.models.LicenseStatus;
 import java.io.IOException;
 import com.unizip.desktop.tools.AtomicUserDataWriteTool;
 import com.unizip.desktop.tools.UserDataFileLockTool;
+import com.unizip.desktop.tools.LicenseRecordProtection;
+import com.unizip.desktop.tools.WindowsLicenseRecordProtection;
+import java.util.Set;
 import java.nio.file.LinkOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -28,15 +31,28 @@ import java.util.HashMap;
 import java.util.Map;
 
 public final class LicenseRepository {
+    private static final String FORMAT_KEY = "credential_format";
+    private static final String RECORD_KEY = "protected_state";
+    private static final String FORMAT = "dpapi-v1";
+    private static final Set<String> STATE_KEYS = Set.of("api_base_url", "customer_email", "access_token",
+            "refresh_token", "device_id", "device_name", "edition", "status", "last_checked_at",
+            "expires_at", "offline_grace_days", "message");
     private final Path licensePath;
+    private final LicenseRecordProtection protection;
 
     public LicenseRepository() {
         this(Path.of("userdata"));
     }
 
     public LicenseRepository(Path userDataDirectory) {
+        this(userDataDirectory, new WindowsLicenseRecordProtection());
+    }
+
+    // Test-only injection is package scoped; public construction uses the OS provider.
+    LicenseRepository(Path userDataDirectory, LicenseRecordProtection protection) {
         this.licensePath = java.util.Objects.requireNonNull(userDataDirectory, "userDataDirectory")
                 .resolve("license.yml");
+        this.protection = java.util.Objects.requireNonNull(protection, "protection");
     }
 
     public Path licensePath() {
@@ -67,11 +83,48 @@ public final class LicenseRepository {
 
     public Snapshot snapshot(String fallbackDeviceId, String fallbackDeviceName) throws IOException {
         String content = readContent();
+        Snapshot initial = decodeSnapshot(content, fallbackDeviceId, fallbackDeviceName);
+        if (!requiresMigration(content, initial.state())) return initial;
+
+        // Re-read under the same lock used by CAS. Never overwrite a newer login/logout
+        // or publish a plaintext fallback if protection fails.
+        Snapshot[] migrated = new Snapshot[1];
+        UserDataFileLockTool.runLocked(licensePath, () -> {
+            String current = readContent();
+            Snapshot latest = decodeSnapshot(current, fallbackDeviceId, fallbackDeviceName);
+            if (requiresMigration(current, latest.state())) {
+                saveLocked(latest.state());
+                latest = decodeSnapshot(readContent(), fallbackDeviceId, fallbackDeviceName);
+            }
+            migrated[0] = latest;
+        });
+        return migrated[0];
+    }
+
+    private boolean requiresMigration(String content, LicenseState state) throws IOException {
+        return content != null && !readValues(content).containsKey(FORMAT_KEY) && requiresProtection(state);
+    }
+
+    private boolean requiresProtection(LicenseState state) {
+        return state.hasToken() || !state.refreshToken().isBlank() || !state.customerEmail().isBlank()
+                || state.edition() == LicenseEdition.PRO;
+    }
+
+    private Snapshot decodeSnapshot(String content, String fallbackDeviceId, String fallbackDeviceName)
+            throws IOException {
         if (content == null) {
             return new Snapshot(LicenseState.community(LicenseState.DEFAULT_API_BASE_URL,
                     fallbackDeviceId, fallbackDeviceName), null);
         }
         Map<String, String> values = readValues(content);
+        if (values.containsKey(FORMAT_KEY) || values.containsKey(RECORD_KEY)) {
+            if (!values.keySet().equals(Set.of(FORMAT_KEY, RECORD_KEY))
+                    || !FORMAT.equals(values.get(FORMAT_KEY)) || values.get(RECORD_KEY).isBlank()) {
+                throw new IOException("Lisans koruma formati gecersiz");
+            }
+            values = readValues(protection.unprotect(values.get(RECORD_KEY)));
+            if (!values.keySet().equals(STATE_KEYS)) throw new IOException("Lisans kaydi gecersiz");
+        }
         LicenseState state = new LicenseState(
                     values.getOrDefault("api_base_url", LicenseState.DEFAULT_API_BASE_URL),
                     values.getOrDefault("customer_email", ""),
@@ -143,6 +196,16 @@ public final class LicenseRepository {
                 + "  expires_at: \"" + formatInstant(state.expiresAt()) + "\"" + System.lineSeparator()
                 + "  offline_grace_days: " + state.offlineGraceDays() + System.lineSeparator()
                 + "  message: \"" + escape(state.message()) + "\"" + System.lineSeparator();
+        if (protection.available()) {
+            String encrypted = protection.protect(content);
+            content = "# UniZip protected license record" + System.lineSeparator()
+                    + "# revision: " + UUID.randomUUID() + System.lineSeparator()
+                    + "license:" + System.lineSeparator()
+                    + "  " + FORMAT_KEY + ": \"" + FORMAT + "\"" + System.lineSeparator()
+                    + "  " + RECORD_KEY + ": \"" + encrypted + "\"" + System.lineSeparator();
+        } else if (requiresProtection(state)) {
+            throw new IOException("Bu platformda guvenli lisans kaydi desteklenmiyor");
+        }
         AtomicUserDataWriteTool.writeUtf8(licensePath, content);
     }
 
@@ -150,7 +213,7 @@ public final class LicenseRepository {
         save(LicenseState.community(apiBaseUrl, deviceId, deviceName));
     }
 
-    private Map<String, String> readValues(String content) {
+    private Map<String, String> readValues(String content) throws IOException {
         Map<String, String> values = new HashMap<>();
         for (String line : content.lines().toList()) {
             String trimmed = line.trim();
@@ -158,32 +221,46 @@ public final class LicenseRepository {
                 continue;
             }
             int separator = trimmed.indexOf(':');
-            if (separator <= 0) {
-                continue;
-            }
+            if (separator <= 0) throw new IOException("Lisans kaydi gecersiz");
             String key = trimmed.substring(0, separator).trim();
             String value = trimmed.substring(separator + 1).trim();
-            values.put(key, unquote(value));
+            if (values.putIfAbsent(key, unquote(value)) != null) {
+                throw new IOException("Lisans kaydi tekrarli alan iceriyor");
+            }
         }
         return values;
     }
 
-    private String unquote(String value) {
-        if (value == null) {
-            return "";
-        }
+    private String unquote(String value) throws IOException {
         String cleaned = value.trim();
-        if ((cleaned.startsWith("\"") && cleaned.endsWith("\"")) || (cleaned.startsWith("'") && cleaned.endsWith("'"))) {
-            cleaned = cleaned.substring(1, cleaned.length() - 1);
+        if (!cleaned.startsWith("\"") && !cleaned.startsWith("'")) return cleaned;
+        char quote = cleaned.charAt(0);
+        if (cleaned.length() < 2 || cleaned.charAt(cleaned.length() - 1) != quote) {
+            throw new IOException("Lisans kaydi gecersiz");
         }
-        return cleaned.replace("\\\"", "\"").replace("\\\\", "\\");
+        StringBuilder result = new StringBuilder();
+        for (int i = 1; i < cleaned.length() - 1; i++) {
+            char ch = cleaned.charAt(i);
+            if (ch != '\\') {
+                result.append(ch);
+                continue;
+            }
+            if (++i >= cleaned.length() - 1) throw new IOException("Lisans kaydi gecersiz");
+            char escaped = cleaned.charAt(i);
+            switch (escaped) {
+                case '\\', '"' -> result.append(escaped);
+                case 'n' -> result.append('\n');
+                case 'r' -> result.append('\r');
+                default -> result.append('\\').append(escaped);
+            }
+        }
+        return result.toString();
     }
 
     private String escape(String value) {
-        if (value == null) {
-            return "";
-        }
-        return value.replace("\\", "\\\\").replace("\"", "\\\"");
+        if (value == null) return "";
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\r", "\\r").replace("\n", "\\n");
     }
 
     private Instant parseInstant(String value) {
