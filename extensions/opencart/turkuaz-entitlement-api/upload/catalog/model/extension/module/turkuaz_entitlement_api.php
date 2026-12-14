@@ -3,7 +3,7 @@
 // 📌 Amac: Turkuaz Entitlement API icin siparis, hak, cihaz ve teslimat verilerini yonetmek
 // 📌 Modul - FileType
 // Version: 0.2.1
-// Aciklama: Multi-store ve project_code bazli lisans/item entitlement repository modelidir
+// Aciklama: Scoped token lifecycle, siparis kontrolu ve mukerrer cihaz reddi
 // Bagimli Oldugu Katman: Repo/Model
 class ModelExtensionModuleTurkuazEntitlementApi extends Model {
     public function parseProjectMap($raw_map, $default_device_limit) {
@@ -77,7 +77,7 @@ class ModelExtensionModuleTurkuazEntitlementApi extends Model {
             $expires_sql = "DATE_ADD(NOW(), INTERVAL " . (int)$map['duration_days'] . " DAY)";
         }
 
-        $this->db->query("INSERT INTO `" . DB_PREFIX . "turkuaz_entitlement` SET store_id = '" . (int)$store_id . "', project_code = '" . $this->db->escape($map['project_code']) . "', customer_id = '" . (int)$customer_id . "', order_id = '" . (int)$order_id . "', product_id = '" . (int)$product_id . "', entitlement_type = '" . $this->db->escape($map['entitlement_type']) . "', entitlement_code = '" . $this->db->escape($map['entitlement_code']) . "', quantity = '" . (int)$map['quantity'] . "', device_limit = '" . (int)$map['device_limit'] . "', status = '1', expires_at = " . $expires_sql . ", created_at = NOW(), updated_at = NOW()");
+        $this->db->query("INSERT INTO `" . DB_PREFIX . "turkuaz_entitlement` SET store_id = '" . (int)$store_id . "', project_code = '" . $this->db->escape($map['project_code']) . "', customer_id = '" . (int)$customer_id . "', order_id = '" . (int)$order_id . "', product_id = '" . (int)$product_id . "', entitlement_type = '" . $this->db->escape($map['entitlement_type']) . "', entitlement_code = '" . $this->db->escape($map['entitlement_code']) . "', quantity = '" . (int)$map['quantity'] . "', device_limit = '" . (int)$map['device_limit'] . "', status = '1', expires_at = " . $expires_sql . ", created_at = NOW(), updated_at = NOW() ON DUPLICATE KEY UPDATE entitlement_id = LAST_INSERT_ID(entitlement_id)");
 
         $entitlement_id = (int)$this->db->getLastId();
         $created = $this->db->query("SELECT * FROM `" . DB_PREFIX . "turkuaz_entitlement` WHERE entitlement_id = '" . (int)$entitlement_id . "' LIMIT 1");
@@ -99,14 +99,62 @@ class ModelExtensionModuleTurkuazEntitlementApi extends Model {
         return (int)$query->row['total'];
     }
 
-    public function findDevice($entitlement_id, $device_id) {
-        $query = $this->db->query("SELECT * FROM `" . DB_PREFIX . "turkuaz_entitlement_device` WHERE entitlement_id = '" . (int)$entitlement_id . "' AND device_id = '" . $this->db->escape($device_id) . "' LIMIT 1");
-        return $query->num_rows ? $query->row : false;
+    private function findDevice($entitlement_id, $device_id) {
+        $query = $this->db->query("SELECT * FROM `" . DB_PREFIX . "turkuaz_entitlement_device` WHERE entitlement_id = '" . (int)$entitlement_id . "' AND device_id = '" . $this->db->escape($device_id) . "' LIMIT 2");
+        if ($query->num_rows > 1) {
+            throw new \RuntimeException('Ambiguous device record');
+        }
+        return $query->num_rows === 1 ? $query->row : false;
     }
 
-    public function activateDevice($entitlement, $device_id, $device_name, $token) {
+    // Reuse the configured paid-order status policy; never infer refund status IDs.
+    private function orderLocks() {
+        return ", `" . DB_PREFIX . "order` AS o READ, `" . DB_PREFIX . "order_product` AS op READ";
+    }
+
+    private function hasEligibleOrder($entitlement, $statuses) {
+        if (!$statuses || empty($entitlement['order_id']) || empty($entitlement['product_id'])) return false;
+        $query = $this->db->query("SELECT o.order_id FROM `" . DB_PREFIX . "order` AS o INNER JOIN `"
+            . DB_PREFIX . "order_product` AS op ON (o.order_id = op.order_id)"
+            . " WHERE o.order_id = '" . (int)$entitlement['order_id']
+            . "' AND o.customer_id = '" . (int)$entitlement['customer_id']
+            . "' AND o.store_id = '" . (int)$entitlement['store_id']
+            . "' AND op.product_id = '" . (int)$entitlement['product_id']
+            . "' AND op.quantity > 0 AND o.order_status_id IN (" . implode(',', $statuses) . ") LIMIT 1");
+        return (bool)$query->num_rows;
+    }
+
+    // Installed tables are MyISAM: serialize the entire check/write, not just INSERT.
+    public function activateDevice($entitlement, $device_id, $device_name, $token, $order_status_ids) {
+        $id = (int)$entitlement['entitlement_id'];
+        $statuses = $this->cleanIdList($order_status_ids);
+        if (!$statuses) return array('success' => false, 'code' => 'entitlement_inactive');
+        $this->db->query("LOCK TABLES `" . DB_PREFIX . "turkuaz_entitlement` READ, `" . DB_PREFIX . "turkuaz_entitlement_device` WRITE" . $this->orderLocks());
+        try {
+            $query = $this->db->query("SELECT * FROM `" . DB_PREFIX . "turkuaz_entitlement` WHERE entitlement_id = '" . $id . "' AND status = '1' AND entitlement_type = 'SOFTWARE_LICENSE' AND (expires_at IS NULL OR expires_at > NOW()) LIMIT 1");
+            if (!$query->num_rows) {
+                return array('success' => false, 'code' => 'entitlement_inactive');
+            }
+            $current = $query->row;
+            if (!$this->hasEligibleOrder($current, $statuses)) {
+                return array('success' => false, 'code' => 'entitlement_inactive');
+            }
+            $device = $this->findDevice($id, $device_id);
+            if ((!$device || (int)$device['status'] !== 1)
+                && $this->activeDeviceCount($id) >= max(1, (int)$current['device_limit'])) {
+                return array('success' => false, 'code' => 'device_limit');
+            }
+            $written = $this->writeDeviceActivation($current, $device, $device_id, $device_name, $token);
+            return $written > 0
+                ? array('success' => true, 'entitlement' => $current)
+                : array('success' => false, 'code' => 'activation_failed');
+        } finally {
+            $this->db->query("UNLOCK TABLES");
+        }
+    }
+
+    private function writeDeviceActivation($entitlement, $device, $device_id, $device_name, $token) {
         $token_hash = $this->hashToken($token);
-        $device = $this->findDevice((int)$entitlement['entitlement_id'], $device_id);
 
         if ($device) {
             $this->db->query("UPDATE `" . DB_PREFIX . "turkuaz_entitlement_device` SET token_hash = '" . $this->db->escape($token_hash) . "', device_name = '" . $this->db->escape($device_name) . "', status = '1', last_seen_at = NOW() WHERE entitlement_device_id = '" . (int)$device['entitlement_device_id'] . "'");
@@ -117,24 +165,50 @@ class ModelExtensionModuleTurkuazEntitlementApi extends Model {
         return (int)$this->db->getLastId();
     }
 
-    public function findByToken($token, $device_id, $project_code) {
-        $token_hash = $this->hashToken($token);
-        $sql = "SELECT d.*, e.entitlement_type, e.entitlement_code, e.store_id, e.expires_at FROM `" . DB_PREFIX . "turkuaz_entitlement_device` d INNER JOIN `" . DB_PREFIX . "turkuaz_entitlement` e ON (d.entitlement_id = e.entitlement_id) WHERE d.token_hash = '" . $this->db->escape($token_hash) . "' AND d.device_id = '" . $this->db->escape($device_id) . "' AND d.status = '1' AND e.status = '1' AND (e.expires_at IS NULL OR e.expires_at > NOW())";
-        if ($project_code !== '') {
-            $sql .= " AND d.project_code = '" . $this->db->escape(strtoupper($project_code)) . "'";
+    // Use both the entitlement and device scope; a token is not a cross-store credential.
+    private function tokenScope($token, $device_id, $project_code, $store_id) {
+        return "d.token_hash = '" . $this->db->escape($this->hashToken($token))
+            . "' AND d.device_id = '" . $this->db->escape($device_id)
+            . "' AND d.project_code = '" . $this->db->escape(strtoupper($project_code))
+            . "' AND e.project_code = d.project_code AND e.customer_id = d.customer_id"
+            . " AND e.store_id = '" . (int)$store_id . "' AND e.entitlement_type = 'SOFTWARE_LICENSE'";
+    }
+
+    public function validateToken($token, $device_id, $project_code, $store_id, $order_status_ids) {
+        $statuses = $this->cleanIdList($order_status_ids);
+        if (!$statuses) return false;
+        $devices = "`" . DB_PREFIX . "turkuaz_entitlement_device`";
+        $entitlements = "`" . DB_PREFIX . "turkuaz_entitlement`";
+        $scope = $this->tokenScope($token, $device_id, $project_code, $store_id);
+        // MyISAM: serialize lookup and touch with login rotation and logout.
+        // Alias names must match in LOCK TABLES and subsequent SQL statements.
+        $this->db->query("LOCK TABLES " . $devices . " AS d WRITE, " . $entitlements . " AS e READ" . $this->orderLocks());
+        try {
+            $query = $this->db->query("SELECT d.*, e.entitlement_type, e.entitlement_code, e.store_id, e.expires_at, e.order_id, e.product_id FROM "
+                . $devices . " AS d INNER JOIN " . $entitlements . " AS e ON (d.entitlement_id = e.entitlement_id) WHERE "
+                . $scope . " AND d.status = '1' AND e.status = '1' AND (e.expires_at IS NULL OR e.expires_at > NOW()) LIMIT 2");
+            // Ambiguous legacy duplicate tokens are not authoritative.
+            if ($query->num_rows !== 1 || !$this->hasEligibleOrder($query->row, $statuses)) return false;
+            // Even different tokens for the same logical device indicate ambiguous legacy state.
+            $identity = $this->db->query("SELECT d.entitlement_device_id FROM " . $devices
+                . " AS d WHERE d.entitlement_id = '" . (int)$query->row['entitlement_id']
+                . "' AND d.device_id = '" . $this->db->escape($device_id) . "' LIMIT 2");
+            if ($identity->num_rows !== 1) return false;
+            $this->db->query("UPDATE " . $devices . " AS d SET last_seen_at = NOW() WHERE d.entitlement_device_id = '"
+                . (int)$query->row['entitlement_device_id'] . "' AND d.token_hash = '"
+                . $this->db->escape($this->hashToken($token)) . "' AND d.status = '1'");
+            return $query->row;
+        } finally {
+            $this->db->query("UNLOCK TABLES");
         }
-        $sql .= " LIMIT 1";
-        $query = $this->db->query($sql);
-        return $query->num_rows ? $query->row : false;
     }
 
-    public function touchDevice($entitlement_device_id) {
-        $this->db->query("UPDATE `" . DB_PREFIX . "turkuaz_entitlement_device` SET last_seen_at = NOW() WHERE entitlement_device_id = '" . (int)$entitlement_device_id . "'");
-    }
-
-    public function deactivateToken($token, $device_id) {
-        $token_hash = $this->hashToken($token);
-        $this->db->query("UPDATE `" . DB_PREFIX . "turkuaz_entitlement_device` SET status = '0', last_seen_at = NOW() WHERE token_hash = '" . $this->db->escape($token_hash) . "' AND device_id = '" . $this->db->escape($device_id) . "'");
+    public function deactivateToken($token, $device_id, $project_code, $store_id) {
+        // Single joined statement: no stale device-id-only write after token rotation.
+        $this->db->query("UPDATE `" . DB_PREFIX . "turkuaz_entitlement_device` AS d INNER JOIN `"
+            . DB_PREFIX . "turkuaz_entitlement` AS e ON (d.entitlement_id = e.entitlement_id)"
+            . " SET d.status = '0', d.last_seen_at = NOW() WHERE "
+            . $this->tokenScope($token, $device_id, $project_code, $store_id) . " AND d.status = '1'");
     }
 
     public function pendingGameEntitlements($project_code, $customer_id) {

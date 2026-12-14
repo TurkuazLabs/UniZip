@@ -1,14 +1,14 @@
 /*
-# 📄 Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/repositories/UpdateRepository.java
-# 📌 Amac: UniZip guncelleme kontrol durumunu userdata altinda saklamak
-# 📌 Modul - FileType
-# Version: 0.1.61
-# Aciklama: Son kontrol zamani ve son gorulen surumu update-state.yml dosyasina yazar
-
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/repositories/UpdateRepository.java
+Amac: Guncelleme durumunu saklamak
+Modul - Java
+Version: 0.3.1
+Aciklama: Mevcut userdata varsayilani ve acik dizin dependency injection
 Bagimli Oldugu Katman: Repo/Model | Config
 */
 package com.unizip.desktop.repositories;
 
+import com.unizip.desktop.tools.AtomicUserDataWriteTool;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,8 +19,13 @@ public final class UpdateRepository {
     private final Path downloadsDirectory;
 
     public UpdateRepository() {
-        this.statePath = Path.of("userdata", "update-state.yml");
-        this.downloadsDirectory = Path.of("userdata", "updates");
+        this(Path.of("userdata"));
+    }
+
+    public UpdateRepository(Path userDataDirectory) {
+        Path root = java.util.Objects.requireNonNull(userDataDirectory, "userDataDirectory");
+        this.statePath = root.resolve("update-state.yml");
+        this.downloadsDirectory = root.resolve("updates");
     }
 
     public Path downloadsDirectory() {
@@ -40,7 +45,7 @@ public final class UpdateRepository {
                 + "update:" + System.lineSeparator()
                 + "  last_checked_at: \"" + (checkedAt == null ? "" : checkedAt) + "\"" + System.lineSeparator()
                 + "  available_version: \"" + escape(availableVersion) + "\"" + System.lineSeparator();
-        Files.writeString(statePath, content, StandardCharsets.UTF_8);
+        AtomicUserDataWriteTool.writeUtf8(statePath, content);
     }
 
     private String escape(String value) {

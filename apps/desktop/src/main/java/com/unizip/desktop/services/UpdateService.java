@@ -1,10 +1,10 @@
 /*
-# 📄 Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/services/UpdateService.java
-# 📌 Amac: UniZip otomatik guncelleme kontrolu ve guvenli paket indirme kurallarini yonetmek
-# 📌 Modul - Java
-# Version: 0.2.0
-# Aciklama: Public update source policy, manifest kanal dogrulama, surum karsilastirma, boyut ve SHA-256 kontrolu uygular
-# Bagimli Oldugu Katman: Service | Repo/Model | Tool | Config
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/services/UpdateService.java
+Amac: Guncelleme kontrol ve indirme
+Modul - Java
+Version: 0.3.1
+Aciklama: Paid update session guard, fresh kanal karari ve atomik commit
+Bagimli Oldugu Katman: Service | Repo/Model | Tool
 */
 package com.unizip.desktop.services;
 
@@ -15,12 +15,14 @@ import com.unizip.desktop.models.UpdateConfig;
 import com.unizip.desktop.models.UpdateManifest;
 import com.unizip.desktop.models.UpdateSource;
 import com.unizip.desktop.repositories.UpdateConfigRepository;
+import com.unizip.desktop.repositories.LicenseRepository;
 import com.unizip.desktop.repositories.UpdateRepository;
 import com.unizip.desktop.tools.ChecksumTool;
 import com.unizip.desktop.tools.UpdateApiTool;
 import com.unizip.desktop.tools.VersionTool;
 
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
@@ -80,14 +82,21 @@ public final class UpdateService {
     public UpdateCheckResult checkForUpdates() throws Exception {
         featureGateService.require(AppFeature.AUTO_UPDATE);
 
-        UpdateSource source = updateSourcePolicyService.resolve(config);
-        if (source == null) {
-            throw new IllegalStateException(
-                    "Guncelleme kaynak policy sonucu bulunamadi");
+        UpdateSource source = requireSource(updateSourcePolicyService, config);
+        LicenseRepository.Snapshot paidSession = null;
+        if (isPaidChannel(source.channel())) {
+            paidSession = featureGateService.authorizePaidSession(AppFeature.PRIORITY_UPDATE_CHANNEL);
+            if (paidSession == null) {
+                source = config.sourceFor(UpdateConfig.DEFAULT_CHANNEL);
+            }
         }
 
         UpdateManifest manifest =
                 updateApiTool.fetchManifest(source.manifestUrl());
+
+        if (paidSession != null && !featureGateService.isSessionCurrent(paidSession)) {
+            throw new IllegalStateException("Lisans oturumu değişti. Güncellemeleri yeniden kontrol edin.");
+        }
 
         if (!source.channel().equalsIgnoreCase(manifest.channel())) {
             updateRepository.saveCheck(Instant.now(), "");
@@ -114,6 +123,30 @@ public final class UpdateService {
                         manifest);
     }
 
+    private static UpdateSource requireSource(UpdateSourcePolicyService policy, UpdateConfig config) {
+        UpdateSource source = policy.resolve(config);
+        if (source == null) {
+            throw new IllegalStateException("Güncelleme kaynağı bulunamadı");
+        }
+        return source;
+    }
+
+    // A manifest offered earlier is not a continuing paid entitlement.
+    // Resolve again on the download worker before any package network or disk I/O.
+    static void requireDownloadChannel(UpdateSourcePolicyService policy,
+                                       UpdateConfig config,
+                                       UpdateManifest manifest) {
+        UpdateSource current = requireSource(policy, config);
+        if (!current.channel().equalsIgnoreCase(manifest.channel())) {
+            throw new IllegalStateException(
+                    "Güncelleme kanalına erişim değişti. Güncellemeleri yeniden kontrol edin.");
+        }
+    }
+
+    private static boolean isPaidChannel(String channel) {
+        return CommunityUpdateSourcePolicyService.RESERVED_PAID_CHANNEL.equalsIgnoreCase(channel);
+    }
+
     public Path download(UpdateManifest manifest) throws Exception {
         if (manifest == null) {
             throw new IllegalArgumentException(
@@ -121,16 +154,31 @@ public final class UpdateService {
         }
 
         manifest.validate();
-        Files.createDirectories(
-                updateRepository.downloadsDirectory());
-
-        Path target = updateRepository
-                .downloadsDirectory()
-                .resolve(manifest.fileName());
-        Path partial = target.resolveSibling(
-                target.getFileName() + ".part");
-
-        Files.deleteIfExists(partial);
+        featureGateService.require(AppFeature.AUTO_UPDATE);
+        LicenseRepository.Snapshot paidSession = null;
+        if (isPaidChannel(manifest.channel())) {
+            paidSession = featureGateService.authorizePaidSession(AppFeature.PRIORITY_UPDATE_CHANNEL);
+            if (paidSession == null) throw new IllegalStateException("Pro güncelleme yetkisi bulunamadı");
+        }
+        requireDownloadChannel(updateSourcePolicyService, config, manifest);
+        if (paidSession != null && !featureGateService.isSessionCurrent(paidSession)) {
+            throw new IllegalStateException("Lisans oturumu değişti");
+        }
+        Path directory = updateRepository.downloadsDirectory().toAbsolutePath().normalize();
+        String fileName = manifest.fileName();
+        Path target = directory.resolve(fileName).normalize();
+        if (!directory.equals(target.getParent())) {
+            throw new IllegalArgumentException("Güncelleme dosya adı geçersiz");
+        }
+        Files.createDirectories(directory);
+        if (Files.isSymbolicLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalStateException("Güncelleme dizini güvenli değil");
+        }
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+                && !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalStateException("Güncelleme hedefi normal dosya değil");
+        }
+        Path partial = Files.createTempFile(directory, ".unizip-update-", ".part");
 
         try {
             updateApiTool.download(
@@ -149,21 +197,24 @@ public final class UpdateService {
                         "Guncelleme SHA-256 dogrulamasi basarisiz");
             }
 
-            try {
-                return Files.move(
-                        partial,
-                        target,
-                        StandardCopyOption.REPLACE_EXISTING,
-                        StandardCopyOption.ATOMIC_MOVE);
-            } catch (Exception exception) {
-                return Files.move(
-                        partial,
-                        target,
-                        StandardCopyOption.REPLACE_EXISTING);
+            if (paidSession != null) {
+                if (!featureGateService.isSessionCurrent(paidSession)
+                        || !featureGateService.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL)) {
+                    throw new IllegalStateException("Pro güncelleme yetkisi değişti");
+                }
+                requireDownloadChannel(updateSourcePolicyService, config, manifest);
+                if (!featureGateService.isSessionCurrent(paidSession)) {
+                    throw new IllegalStateException("Lisans oturumu değişti");
+                }
             }
-        } catch (Exception exception) {
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+                    && !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IllegalStateException("Güncelleme hedefi değişti");
+            }
+            return Files.move(partial, target,
+                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } finally {
             Files.deleteIfExists(partial);
-            throw exception;
         }
     }
 }

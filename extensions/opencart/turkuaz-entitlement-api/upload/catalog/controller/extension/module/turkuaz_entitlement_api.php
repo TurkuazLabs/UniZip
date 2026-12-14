@@ -3,10 +3,17 @@
 // 📌 Amac: Turkuaz Entitlement API JSON endpointlerini saglamak
 // 📌 Modul - FileType
 // Version: 0.2.1
-// Aciklama: UniZip lisans girisi, token dogrulama ve Ragnar benzeri oyun hak teslim endpointleri
+// Aciklama: Scoped lisans islemleri ve bounded HTTP request decoder
 // Bagimli Oldugu Katman: Controller
+require_once DIR_SYSTEM . 'library/turkuaz_entitlement/license_request.php';
+
 class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
     private const DEFAULT_PROJECT_CODE = 'UNIZIP';
+    private const TOKEN_BYTES = 32;
+    private const LICENSE_FIELD_LIMITS = array(
+        'email' => 254, 'password' => 4096, 'project_code' => 64,
+        'device_id' => 128, 'device_name' => 255, 'token' => 256, 'app_version' => 64
+    );
 
     public function login() {
         $this->load->model('account/customer');
@@ -16,7 +23,8 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
             return $this->json(array('success' => false, 'code' => 'disabled', 'message' => 'Turkuaz Entitlement API disabled.'));
         }
 
-        $input = $this->input();
+        $input = $this->licenseInput();
+        if (!$this->validLicenseInput($input)) return $this->invalidLicenseInput();
         $email = isset($input['email']) ? trim($input['email']) : '';
         $password = isset($input['password']) ? (string)$input['password'] : '';
         $project_code = $this->projectCode($input);
@@ -67,19 +75,24 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
         }
 
         if ($entitlement['entitlement_type'] === 'SOFTWARE_LICENSE') {
-            $device_limit = max(1, (int)$entitlement['device_limit']);
-            $existing_device = $this->model_extension_module_turkuaz_entitlement_api->findDevice((int)$entitlement['entitlement_id'], $device_id);
-            $active_count = $this->model_extension_module_turkuaz_entitlement_api->activeDeviceCount((int)$entitlement['entitlement_id']);
-
-            if (!$existing_device && $active_count >= $device_limit) {
-                return $this->json(array('success' => false, 'code' => 'device_limit', 'message' => 'Device limit reached.'));
+            try {
+                $token = $this->token();
+                $refresh_token = $this->token();
+                $activation = $this->model_extension_module_turkuaz_entitlement_api->activateDevice($entitlement, $device_id, $device_name, $token,
+                    $this->config->get('module_turkuaz_entitlement_api_order_status_ids'));
+            } catch (\Exception $exception) {
+                return $this->json(array('success' => false, 'code' => 'activation_failed', 'message' => 'Device activation unavailable.'));
             }
-
-            $token = $this->token();
-            $refresh_token = $this->token();
-            $this->model_extension_module_turkuaz_entitlement_api->activateDevice($entitlement, $device_id, $device_name, $token);
-
-            return $this->json($this->successPayload($customer['email'], $entitlement, $token, $refresh_token));
+            if (!$activation['success']) {
+                $code = $activation['code'];
+                $messages = array('device_limit' => 'Device limit reached.',
+                    'entitlement_inactive' => 'Entitlement expired or inactive.',
+                    'activation_failed' => 'Device activation unavailable.');
+                return $this->json(array('success' => false,
+                    'code' => isset($messages[$code]) ? $code : 'activation_failed',
+                    'message' => isset($messages[$code]) ? $messages[$code] : $messages['activation_failed']));
+            }
+            return $this->json($this->successPayload($customer['email'], $activation['entitlement'], $token, $refresh_token));
         }
 
         return $this->json($this->successPayload($customer['email'], $entitlement, '', ''));
@@ -92,21 +105,31 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
             return $this->json(array('success' => false, 'code' => 'disabled', 'message' => 'Turkuaz Entitlement API disabled.'));
         }
 
-        $input = $this->input();
-        $token = isset($input['token']) ? trim($input['token']) : $this->bearerToken();
+        $input = $this->licenseInput();
+        if (!$this->validLicenseInput($input)) return $this->invalidLicenseInput();
+        $bearer = $this->bearerToken();
+        $token = isset($input['token']) ? trim($input['token']) : $bearer;
+        if (!$this->validLicenseInput(array('token' => $token))
+            || !$this->validLicenseInput(array('token' => $bearer))
+            || ($bearer !== '' && isset($input['token']) && !hash_equals($bearer, $token))) return $this->invalidLicenseInput();
         $device_id = isset($input['device_id']) ? trim($input['device_id']) : '';
-        $project_code = isset($input['project_code']) ? strtoupper(trim($input['project_code'])) : '';
+        $project_code = $this->projectCode($input);
 
         if (!$token || !$device_id) {
             return $this->json(array('success' => false, 'code' => 'missing_token', 'message' => 'Token and device_id are required.'));
         }
 
-        $device = $this->model_extension_module_turkuaz_entitlement_api->findByToken($token, $device_id, $project_code);
+        try {
+            $device = $this->model_extension_module_turkuaz_entitlement_api->validateToken($token, $device_id,
+                $project_code, (int)$this->config->get('config_store_id'),
+                $this->config->get('module_turkuaz_entitlement_api_order_status_ids'));
+        } catch (\Exception $exception) {
+            return $this->json(array('success' => false, 'code' => 'validation_failed', 'message' => 'Entitlement validation unavailable.'));
+        }
         if (!$device) {
             return $this->json(array('success' => false, 'code' => 'invalid_token', 'message' => 'Entitlement token is invalid.'));
         }
 
-        $this->model_extension_module_turkuaz_entitlement_api->touchDevice((int)$device['entitlement_device_id']);
         $this->load->model('account/customer');
         $customer = $this->model_account_customer->getCustomer((int)$device['customer_id']);
         $email = $customer && isset($customer['email']) ? $customer['email'] : '';
@@ -116,12 +139,22 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
 
     public function logout() {
         $this->load->model('extension/module/turkuaz_entitlement_api');
-        $input = $this->input();
-        $token = isset($input['token']) ? trim($input['token']) : $this->bearerToken();
+        $input = $this->licenseInput();
+        if (!$this->validLicenseInput($input)) return $this->invalidLicenseInput();
+        $bearer = $this->bearerToken();
+        $token = isset($input['token']) ? trim($input['token']) : $bearer;
+        if (!$this->validLicenseInput(array('token' => $token))
+            || !$this->validLicenseInput(array('token' => $bearer))
+            || ($bearer !== '' && isset($input['token']) && !hash_equals($bearer, $token))) return $this->invalidLicenseInput();
         $device_id = isset($input['device_id']) ? trim($input['device_id']) : '';
 
         if ($token && $device_id) {
-            $this->model_extension_module_turkuaz_entitlement_api->deactivateToken($token, $device_id);
+            try {
+                $this->model_extension_module_turkuaz_entitlement_api->deactivateToken($token, $device_id,
+                    $this->projectCode($input), (int)$this->config->get('config_store_id'));
+            } catch (\Exception $exception) {
+                return $this->json(array('success' => false, 'code' => 'logout_failed', 'message' => 'Entitlement logout unavailable.'));
+            }
         }
 
         return $this->json(array('success' => true, 'code' => 'logged_out', 'message' => 'Entitlement session closed.'));
@@ -230,6 +263,16 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
         return function_exists('hash_equals') ? hash_equals($secret, $given) : $secret === $given;
     }
 
+    // License routes never fall back to PHP's already-collapsed POST fields.
+    private function licenseInput() {
+        return TurkuazEntitlementLicenseRequest::decode($this->readLicenseBody(), $this->request->server);
+    }
+
+    protected function readLicenseBody() {
+        return file_get_contents('php://input', false, null, 0, TurkuazEntitlementLicenseRequest::MAX_BODY_BYTES + 1);
+    }
+
+    // Legacy game delivery contract remains out of scope.
     private function input() {
         $raw = file_get_contents('php://input');
         $json = json_decode($raw, true);
@@ -241,6 +284,7 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
 
     private function json($payload) {
         $this->response->addHeader('Content-Type: application/json; charset=utf-8');
+        $this->response->addHeader('Cache-Control: no-store');
         $this->response->setOutput(json_encode($payload));
     }
 
@@ -251,16 +295,35 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
         } elseif (isset($this->request->server['REDIRECT_HTTP_AUTHORIZATION'])) {
             $header = $this->request->server['REDIRECT_HTTP_AUTHORIZATION'];
         }
+        if (!is_string($header)) return '';
         if (stripos($header, 'Bearer ') === 0) {
             return trim(substr($header, 7));
         }
         return '';
     }
 
-    private function token() {
-        if (function_exists('random_bytes')) {
-            return bin2hex(random_bytes(32));
+    private function validLicenseInput($input) {
+        if (!is_array($input)) return false;
+        foreach (self::LICENSE_FIELD_LIMITS as $key => $maxBytes) {
+            if (!array_key_exists($key, $input)) continue;
+            $value = $input[$key];
+            if (!is_string($value) || strlen($value) > $maxBytes || preg_match('//u', $value) !== 1) {
+                return false;
+            }
+            // Preserve passwords exactly; other protocol fields must not contain control characters.
+            if ($key !== 'password' && preg_match('/[\x00-\x1F\x7F]/', $value)) return false;
         }
-        return sha1(uniqid(mt_rand(), true)) . sha1(uniqid(mt_rand(), true));
+        return true;
+    }
+
+    private function invalidLicenseInput() {
+        return $this->json(array('success' => false, 'code' => 'invalid_input',
+            'message' => 'Invalid license request.'));
+    }
+
+    private function token() {
+        // Never downgrade to a predictable PRNG if secure randomness is unavailable.
+        if (!function_exists('random_bytes')) throw new \RuntimeException('Secure randomness unavailable');
+        return bin2hex(random_bytes(self::TOKEN_BYTES));
     }
 }
