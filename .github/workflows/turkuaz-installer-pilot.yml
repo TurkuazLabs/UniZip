@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/.github/workflows/turkuaz-installer-pilot.yml
 # Amac: UniZip 0.3.1 icin self-contained TurkuazInstaller Community pilot artifact'i uretmek
 # Modul - GitHub Actions YAML
-# Version: 0.1.8
+# Version: 0.1.9
 # Aciklama: Birlesik desktop pilotu, kurulu launcher smoke ve payload kaniti; portable release degismez
 # Bagimli Oldugu Katman: Tool | Config
 
@@ -97,7 +97,10 @@ jobs:
           if (-not $record.payload_sha256_verified -or -not $record.managed_payload_removed -or
               -not $record.installed_launcher_smoke -or -not $record.archive_collision_verified -or
               -not $record.invalid_checksum_rejected -or -not $record.unmanaged_user_files_preserved -or
-              $record.unmanaged_user_file_count -ne 4) {
+              $record.unmanaged_user_file_count -ne 4 -or
+              -not $record.unsigned_occupied_target_refused -or $record.occupied_target_cases -ne 2 -or
+              $record.occupied_foreign_file_count -ne 1 -or
+              $record.occupied_installed_file_count -lt ($record.payload_file_count + $record.unmanaged_user_file_count)) {
             throw 'Required install/uninstall payload evidence is missing.'
           }
           '## Unsigned TurkuazInstaller pilot evidence' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY

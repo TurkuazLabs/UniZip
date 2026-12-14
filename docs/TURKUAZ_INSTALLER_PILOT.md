@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/TURKUAZ_INSTALLER_PILOT.md
 Amac: UniZip TurkuazInstaller pilot ve kabul kaniti
 Modul - Markdown
-Version: 0.1.7
+Version: 0.1.8
 Aciklama: Pinli surumler, tum payload dogrulamasi ve pilot sinirlari
 Bagimli Oldugu Katman: Documentation | Tool | Config
 -->
@@ -29,6 +29,7 @@ tag olusturmaz ve GitHub Release yayinlamaz.
 - Kurulu gercek `UniZip.exe --batch` ile ZIP olusturma, test, cikarma, roundtrip SHA-256 ve checksum sidecar dogrulama (her komut 60 saniye timeout).
 - Bundled runtime `release` metadata'si Java 21 ve JVM DLL kontrolu.
 - Kurulu launcher ile ayni ZIP adinda collision korumasi ve hatali checksum icin exit 2.
+- Imzasiz setup icin mevcut kurulum ve yabanci dolu klasor hedeflerine yeniden kurulum reddi (exit 1); tam dosya SHA-256/boyut ve alt klasor envanteri degismemeli.
 - `uninstall-local` sonrasi her yonetilen payload dosyasinin yoklugunun kontrolu.
 - Kaldirma oncesi kurulum kokune ve `userdata` altina yazilan dort sentetik yonetilmeyen dosyanin kaldirma sonrasi byte/SHA-256 korunmasi.
 - `UniZip-UserPreservation-SHA256.json`: yalniz sentetik dosya envanteri, gercek kullanici verisi yok.
@@ -52,4 +53,7 @@ tarafindan degistirilmez.
 
 ## Acik kabul kapilari
 
-Onceki PR #16 `a971dcb11bdafd32ed3b0e8a5c9945901e3ecdba` pilot CI 49168827939 PASS: 355 payload dosyasi, kurulu ZIP/checksum roundtrip ve kaldirma. Yeni aday dort sentetik yonetilmeyen dosya korumasini ve negatif launcher testlerini zorunlu tutar; yeni CI sonucu gereklidir. Gercek kullanici profili, eski surum ustune upgrade, repair, rollback, gercek GUI/SmartScreen ve imza kabul testleri bu smoke testin kapsami disindadir. PR #16 birlesik desktop kaynaklari (ZIP #14, Explorer #7, lisans/update #15) bu pilotun payload'idir. Kurulu batch launcher smoke, interaktif Explorer registry/wizard kabulunun yerine gecmez. Yeni pilot CI sonucu henuz yoktur.
+Onceki PR #16 `a971dcb11bdafd32ed3b0e8a5c9945901e3ecdba` pilot CI 49168827939 PASS: 355 payload dosyasi, kurulu ZIP/checksum roundtrip ve kaldirma. PR #16 `3e1347779ca51317789d4ef18b67ecf63d75877e` pilot CI 49223116347 PASS: 355 payload ve dort sentetik kullanici dosyasi korundu. Yeni aday occupied-target fail-closed testlerini ekler; yeni CI sonucu gereklidir. Gercek kullanici profili, eski surum ustune upgrade, repair, rollback, gercek GUI/SmartScreen ve imza kabul testleri bu smoke testin kapsami disindadir. PR #16 birlesik desktop kaynaklari (ZIP #14, Explorer #7, lisans/update #15) bu pilotun payload'idir. Kurulu batch launcher smoke, interaktif Explorer registry/wizard kabulunun yerine gecmez. 
+## Upgrade ve repair siniri
+
+Pinli TurkuazInstaller 0.2.23 `rust/crates/installer-cli/src/main.rs` ve `rust/crates/package-engine/src/unsigned_setup.rs` kontratinda `install-local-self --target NEW_DIRECTORY` mevcut hedefi reddeder. Bu imzasiz CLI icin upgrade/repair taklidi yapilmaz. Imzali `install-bundle` / `install-self` akislari `--trust-store`, `--data-root` ve `--operation install|update|repair|rollback` gerektirir. Gercek iki surumlu imzali bundle, izole test trust store ve migration kabul senaryosu ayri gelistirme kapisidir. GUI'nin opt-in recoverable replacement yolu bu CLI testine dahil degildir. `signed_update_repair_verified` false kalir. Mevcut hedefi silip yeniden kurma veya imza kontrolunu atlama yoktur.

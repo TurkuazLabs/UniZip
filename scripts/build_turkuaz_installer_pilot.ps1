@@ -1,8 +1,8 @@
 # Dosya Yolu: REPO_ROOT/scripts/build_turkuaz_installer_pilot.ps1
 # Amac: Self-contained UniZip app-image'i sabit TurkuazInstaller Community surumuyle pilot Setup EXE'ye paketlemek
 # Modul - PowerShell Tool
-# Version: 0.1.7
-# Aciklama: Imzasiz pilot, kurulu launcher, payload ve kullanici dosyasi koruma kaniti
+# Version: 0.1.8
+# Aciklama: Imzasiz pilot, occupied target reddi, payload ve kullanici dosyasi koruma kaniti
 # Bagimli Oldugu Katman: Tool | Config
 
 [CmdletBinding()]
@@ -270,6 +270,54 @@ try {
             }
         }
     )
+    # The pinned unsigned CLI deliberately accepts only a new target.
+    # Reinstall/repair must not silently become an untrusted replacement.
+    function Assert-OccupiedTargetRefused {
+        param([Parameter(Mandatory = $true)][string]$Target)
+        $before = @(Get-PayloadInventory -Root $Target)
+        $beforeDirectories = @(Get-ChildItem -LiteralPath $Target -Directory -Recurse -Force |
+            ForEach-Object { [System.IO.Path]::GetRelativePath($Target, $_.FullName) } |
+            Sort-Object)
+        $process = Start-Process -FilePath $setupPath `
+            -ArgumentList @('install-local-self', '--target', ('"' + $Target + '"')) `
+            -WindowStyle Hidden -PassThru
+        try {
+            if (-not $process.WaitForExit(60000)) {
+                $process.Kill()
+                $process.WaitForExit()
+                throw 'Occupied-target refusal timed out.'
+            }
+            if ($process.ExitCode -ne 1) {
+                throw "Occupied target must be refused with exit 1; got $($process.ExitCode)"
+            }
+        } finally {
+            $process.Dispose()
+        }
+        $after = @(Get-PayloadInventory -Root $Target)
+        $afterDirectories = @(Get-ChildItem -LiteralPath $Target -Directory -Recurse -Force |
+            ForEach-Object { [System.IO.Path]::GetRelativePath($Target, $_.FullName) } |
+            Sort-Object)
+        if ((ConvertTo-Json -InputObject $before -Depth 4 -Compress) -cne
+                (ConvertTo-Json -InputObject $after -Depth 4 -Compress) -or
+            (ConvertTo-Json -InputObject $beforeDirectories -Compress) -cne
+                (ConvertTo-Json -InputObject $afterDirectories -Compress)) {
+            throw 'Refused install changed the existing target tree.'
+        }
+        return $before.Count
+    }
+
+    $foreignTarget = Join-Path $workRoot 'foreign folder'
+    [void][System.IO.Directory]::CreateDirectory($foreignTarget)
+    [System.IO.File]::WriteAllText((Join-Path $foreignTarget 'keep.txt'),
+        'foreign file must not be overwritten', [System.Text.Encoding]::ASCII)
+    $foreignPreservedCount = Assert-OccupiedTargetRefused -Target $foreignTarget
+    if ($foreignPreservedCount -ne 1) { throw 'Unexpected foreign fixture inventory.' }
+    $installedPreservedCount = Assert-OccupiedTargetRefused -Target $smokeTarget
+    if ($installedPreservedCount -lt ($payloadInventory.Count + $preservationInventory.Count)) {
+        throw 'Existing install inventory is incomplete.'
+    }
+    Write-Host "OCCUPIED_TARGETS_REFUSED_UNCHANGED: foreign=$foreignPreservedCount installed=$installedPreservedCount"
+
     Assert-OrdinaryTree -Path $smokeTarget
     Invoke-Checked -Description 'UniZip pilot uninstall smoke' -Action {
         & $cli uninstall-local --package-id $packageId --target $smokeTarget --confirm-uninstall YES
@@ -322,6 +370,11 @@ try {
         invalid_checksum_rejected = $true
         unmanaged_user_files_preserved = $true
         unmanaged_user_file_count = $preservationInventory.Count
+        unsigned_occupied_target_refused = $true
+        occupied_target_cases = 2
+        occupied_foreign_file_count = $foreignPreservedCount
+        occupied_installed_file_count = $installedPreservedCount
+        signed_update_repair_verified = $false
         package_id = $packageId
         installer_version = $installerVersion
         installer_revision = $installerRevision
