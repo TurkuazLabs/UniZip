@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/services/Lic
 Amac: Lisans oturumu ve runtime erisim kurallarini yonetmek
 Modul - Java
 Version: 0.3.1
-Aciklama: Etkin edition ile suresi gecmis Pro erisimini engeller
+Aciklama: Network disinda CAS, fresh local state, stale response ve endpoint izolasyonu
 Bagimli Oldugu Katman: Service
 */
 package com.unizip.desktop.services;
@@ -16,6 +16,7 @@ import com.unizip.desktop.models.LicenseStatus;
 import com.unizip.desktop.repositories.LicenseRepository;
 import com.unizip.desktop.tools.DeviceFingerprintTool;
 import com.unizip.desktop.tools.LicenseApiTool;
+import com.unizip.desktop.tools.LicenseApiConnectionException;
 
 import java.time.Instant;
 
@@ -23,37 +24,49 @@ public final class LicenseService {
     private final LicenseRepository licenseRepository;
     private final LicenseApiTool licenseApiTool;
     private final DeviceFingerprintTool deviceFingerprintTool;
-    private volatile LicenseState currentState;
 
     public LicenseService(LicenseRepository licenseRepository, LicenseApiTool licenseApiTool, DeviceFingerprintTool deviceFingerprintTool) {
         this.licenseRepository = licenseRepository;
         this.licenseApiTool = licenseApiTool;
         this.deviceFingerprintTool = deviceFingerprintTool;
-        this.currentState = licenseRepository.load(deviceFingerprintTool.deviceId(), deviceFingerprintTool.deviceName());
     }
 
     public LicenseState currentState() {
-        if (currentState == null) {
-            currentState = licenseRepository.load(deviceFingerprintTool.deviceId(), deviceFingerprintTool.deviceName());
-        }
-        return currentState;
+        return licenseRepository.load(deviceFingerprintTool.deviceId(), deviceFingerprintTool.deviceName());
+    }
+
+    private LicenseRepository.Snapshot snapshot() throws java.io.IOException {
+        return licenseRepository.snapshot(deviceFingerprintTool.deviceId(), deviceFingerprintTool.deviceName());
+    }
+
+    private LicenseState commit(LicenseRepository.Snapshot expected, LicenseState replacement)
+            throws java.io.IOException {
+        licenseRepository.compareAndSave(expected, replacement);
+        return replacement;
     }
 
     public LicenseState saveApiBaseUrl(String apiBaseUrl) throws Exception {
-        currentState = currentState().withApiBaseUrl(apiBaseUrl);
-        licenseRepository.save(currentState);
-        return currentState;
+        if (apiBaseUrl == null || apiBaseUrl.isBlank()) {
+            throw new IllegalArgumentException("Lisans API adresi bos olamaz");
+        }
+        LicenseRepository.Snapshot expected = snapshot();
+        LicenseState state = expected.state();
+        if (state.apiBaseUrl().equals(apiBaseUrl.trim())) return state;
+        // Credentials issued for one endpoint must never be forwarded to another.
+        return commit(expected, LicenseState.community(apiBaseUrl.trim(),
+                deviceFingerprintTool.deviceId(), deviceFingerprintTool.deviceName()));
     }
 
     public LicenseState login(String apiBaseUrl, String email, char[] password) throws Exception {
         validateLoginInput(apiBaseUrl, email, password);
+        LicenseRepository.Snapshot expected = snapshot();
         String deviceId = deviceFingerprintTool.deviceId();
         String deviceName = deviceFingerprintTool.deviceName();
         LicenseApiResponse response = licenseApiTool.login(apiBaseUrl, email.trim(), new String(password), deviceId, deviceName, AppVersion.CURRENT);
         if (!response.success()) {
             throw new IllegalStateException(response.message().isBlank() ? "Lisans girisi basarisiz" : response.message());
         }
-        currentState = new LicenseState(
+        return commit(expected, new LicenseState(
                 apiBaseUrl,
                 response.customerEmail().isBlank() ? email.trim() : response.customerEmail(),
                 response.accessToken(),
@@ -66,19 +79,21 @@ public final class LicenseService {
                 response.expiresAt(),
                 response.offlineGraceDays(),
                 response.message()
-        );
-        licenseRepository.save(currentState);
-        return currentState;
+        ));
     }
 
     public LicenseState validateOnline() throws Exception {
-        LicenseState state = currentState();
+        return validateOnline(snapshot());
+    }
+
+    private LicenseState validateOnline(LicenseRepository.Snapshot expected) throws Exception {
+        LicenseState state = expected.state();
         if (!state.hasToken()) {
             throw new IllegalStateException("Kayitli lisans token bulunamadi");
         }
         LicenseApiResponse response = licenseApiTool.validate(state.apiBaseUrl(), state.accessToken(), state.deviceId(), AppVersion.CURRENT);
         if (!response.success()) {
-            currentState = new LicenseState(
+            commit(expected, new LicenseState(
                     state.apiBaseUrl(),
                     state.customerEmail(),
                     "",
@@ -91,11 +106,10 @@ public final class LicenseService {
                     null,
                     state.offlineGraceDays(),
                     response.message()
-            );
-            licenseRepository.save(currentState);
+            ));
             throw new IllegalStateException(response.message().isBlank() ? "Lisans dogrulanamadi" : response.message());
         }
-        currentState = new LicenseState(
+        return commit(expected, new LicenseState(
                 state.apiBaseUrl(),
                 response.customerEmail().isBlank() ? state.customerEmail() : response.customerEmail(),
                 state.accessToken(),
@@ -108,13 +122,16 @@ public final class LicenseService {
                 response.expiresAt(),
                 response.offlineGraceDays(),
                 response.message()
-        );
-        licenseRepository.save(currentState);
-        return currentState;
+        ));
     }
 
     public LicenseState logout() throws Exception {
-        LicenseState state = currentState();
+        LicenseRepository.Snapshot expected = snapshot();
+        LicenseState state = expected.state();
+        // Clear locally before any network wait. Never resurrect or clear a newer login
+        // when the remote logout eventually completes.
+        commit(expected, LicenseState.community(state.apiBaseUrl(),
+                deviceFingerprintTool.deviceId(), deviceFingerprintTool.deviceName()));
         if (state.hasToken()) {
             try {
                 licenseApiTool.logout(state.apiBaseUrl(), state.accessToken(), state.deviceId());
@@ -122,24 +139,39 @@ public final class LicenseService {
                 // Offline cikista yerel token yine temizlenir.
             }
         }
-        licenseRepository.clearButKeepEndpoint(state.apiBaseUrl(), deviceFingerprintTool.deviceId(), deviceFingerprintTool.deviceName());
-        currentState = licenseRepository.load(deviceFingerprintTool.deviceId(), deviceFingerprintTool.deviceName());
-        return currentState;
+        return currentState();
+    }
+
+    public LicenseState refreshAtStartup() {
+        try {
+            LicenseRepository.Snapshot expected = snapshot();
+            if (!expected.state().hasToken()) return expected.state();
+            try {
+                return validateOnline(expected);
+            } catch (LicenseApiConnectionException exception) {
+                return applyOfflineState(expected, exception.getMessage());
+            }
+        } catch (Exception exception) {
+            return currentState();
+        }
     }
 
     public LicenseState applyOfflineState(String message) {
-        LicenseState state = currentState();
+        try {
+            return applyOfflineState(snapshot(), message);
+        } catch (java.io.IOException exception) {
+            return currentState();
+        }
+    }
+
+    private LicenseState applyOfflineState(LicenseRepository.Snapshot expected, String message)
+            throws java.io.IOException {
+        LicenseState state = expected.state();
         LicenseStatus status = state.status() == LicenseStatus.INVALID
                 ? LicenseStatus.INVALID
                 : state.isOfflineGraceValid(Instant.now())
                     ? LicenseStatus.OFFLINE : LicenseStatus.EXPIRED;
-        currentState = state.withRuntimeStatus(status, message == null ? "Offline" : message);
-        try {
-            licenseRepository.save(currentState);
-        } catch (Exception ignored) {
-            // Runtime durumu bellekte korunur.
-        }
-        return currentState;
+        return commit(expected, state.withRuntimeStatus(status, message == null ? "Offline" : message));
     }
 
     public boolean isProActive() {

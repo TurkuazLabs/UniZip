@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/repositories
 Amac: Lisans durumunu saklamak
 Modul - Java
 Version: 0.3.1
-Aciklama: Mevcut userdata varsayilani ve acik dizin dependency injection
+Aciklama: Atomik CAS oturum kaydi ve unique revision ile stale response reddi
 Bagimli Oldugu Katman: Repo/Model | Config
 */
 package com.unizip.desktop.repositories;
@@ -14,6 +14,12 @@ import com.unizip.desktop.models.LicenseStatus;
 
 import java.io.IOException;
 import com.unizip.desktop.tools.AtomicUserDataWriteTool;
+import com.unizip.desktop.tools.UserDataFileLockTool;
+import java.nio.file.LinkOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
+import java.util.UUID;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,12 +44,35 @@ public final class LicenseRepository {
     }
 
     public LicenseState load(String fallbackDeviceId, String fallbackDeviceName) {
-        if (!Files.exists(licensePath)) {
-            return LicenseState.community(LicenseState.DEFAULT_API_BASE_URL, fallbackDeviceId, fallbackDeviceName);
-        }
         try {
-            Map<String, String> values = readValues();
-            return new LicenseState(
+            return snapshot(fallbackDeviceId, fallbackDeviceName).state();
+        } catch (Exception exception) {
+            return LicenseState.community(LicenseState.DEFAULT_API_BASE_URL, fallbackDeviceId, fallbackDeviceName)
+                    .withMessage("Lisans kaydi okunamadi");
+        }
+    }
+
+    // The revision is internal only: never print snapshot contents or credentials.
+    public static final class Snapshot {
+        private final LicenseState state;
+        private final byte[] revision;
+
+        private Snapshot(LicenseState state, byte[] revision) {
+            this.state = state;
+            this.revision = revision;
+        }
+
+        public LicenseState state() { return state; }
+    }
+
+    public Snapshot snapshot(String fallbackDeviceId, String fallbackDeviceName) throws IOException {
+        String content = readContent();
+        if (content == null) {
+            return new Snapshot(LicenseState.community(LicenseState.DEFAULT_API_BASE_URL,
+                    fallbackDeviceId, fallbackDeviceName), null);
+        }
+        Map<String, String> values = readValues(content);
+        LicenseState state = new LicenseState(
                     values.getOrDefault("api_base_url", LicenseState.DEFAULT_API_BASE_URL),
                     values.getOrDefault("customer_email", ""),
                     values.getOrDefault("access_token", ""),
@@ -56,15 +85,42 @@ public final class LicenseRepository {
                     parseInstant(values.get("expires_at")),
                     parseInt(values.get("offline_grace_days"), 7),
                     values.getOrDefault("message", "")
-            );
-        } catch (Exception exception) {
-            return LicenseState.community(LicenseState.DEFAULT_API_BASE_URL, fallbackDeviceId, fallbackDeviceName)
-                    .withMessage(exception.getMessage());
+        );
+        return new Snapshot(state, revision(content));
+    }
+
+    private String readContent() throws IOException {
+        if (Files.notExists(licensePath, LinkOption.NOFOLLOW_LINKS)) return null;
+        if (!Files.isRegularFile(licensePath, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("License state must be a regular file");
+        }
+        return Files.readString(licensePath, StandardCharsets.UTF_8);
+    }
+
+    private byte[] revision(String content) {
+        if (content == null) return null;
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(content.getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 unavailable", exception);
         }
     }
 
+    public void compareAndSave(Snapshot expected, LicenseState replacement) throws IOException {
+        java.util.Objects.requireNonNull(expected, "expected");
+        UserDataFileLockTool.runLocked(licensePath, () -> {
+            if (!Arrays.equals(expected.revision, revision(readContent()))) {
+                throw new IOException("Lisans oturumu degisti. Islemi yeniden deneyin.");
+            }
+            saveLocked(replacement);
+        });
+    }
+
     public void save(LicenseState state) throws IOException {
-        Files.createDirectories(licensePath.getParent());
+        UserDataFileLockTool.runLocked(licensePath, () -> saveLocked(state));
+    }
+
+    private void saveLocked(LicenseState state) throws IOException {
         String content = "# 📄 Dosya Yolu: userdata/license.yml" + System.lineSeparator()
                 + "# 📌 Amac: UniZip lisans oturum durumunu saklamak" + System.lineSeparator()
                 + "# 📌 Modul - FileType" + System.lineSeparator()
@@ -73,6 +129,7 @@ public final class LicenseRepository {
                 + System.lineSeparator()
                 + "# Bagimli Oldugu Katman: Config" + System.lineSeparator()
                 + System.lineSeparator()
+                + "# revision: " + UUID.randomUUID() + System.lineSeparator()
                 + "license:" + System.lineSeparator()
                 + "  api_base_url: \"" + escape(state.apiBaseUrl()) + "\"" + System.lineSeparator()
                 + "  customer_email: \"" + escape(state.customerEmail()) + "\"" + System.lineSeparator()
@@ -93,9 +150,9 @@ public final class LicenseRepository {
         save(LicenseState.community(apiBaseUrl, deviceId, deviceName));
     }
 
-    private Map<String, String> readValues() throws IOException {
+    private Map<String, String> readValues(String content) {
         Map<String, String> values = new HashMap<>();
-        for (String line : Files.readAllLines(licensePath, StandardCharsets.UTF_8)) {
+        for (String line : content.lines().toList()) {
             String trimmed = line.trim();
             if (trimmed.isBlank() || trimmed.startsWith("#") || trimmed.equals("license:")) {
                 continue;
