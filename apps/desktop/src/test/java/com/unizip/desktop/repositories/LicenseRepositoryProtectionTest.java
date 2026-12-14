@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/test/java/com/unizip/desktop/repositories
 Amac: DPAPI saklama, legacy migration ve fail-closed regresyonlari
 Modul - Java
 Version: 0.3.1
-Aciklama: Gercek Windows DPAPI ve kontrollu protection failure fixture
+Aciklama: Gercek Windows DPAPI, protection failure ve strict schema fixture
 Bagimli Oldugu Katman: Test | Repository | Tool
 */
 package com.unizip.desktop.repositories;
@@ -113,6 +113,59 @@ final class LicenseRepositoryProtectionTest {
             assertFalse(repository.load("fallback", "fallback").hasToken());
             assertEquals(body, Files.readString(repository.licensePath()));
         }
+    }
+
+    @Test
+    void malformedEntitlementFieldsNeverMigrateOrGrantPro() throws Exception {
+        LicenseRepository repository = LicenseRepositoryFixture.create(temp);
+        for (String body : malformedEntitlements()) {
+            Files.writeString(repository.licensePath(), body);
+            assertThrows(IOException.class, () -> repository.snapshot("fallback", "fallback"));
+            assertEquals(LicenseEdition.COMMUNITY, repository.load("fallback", "fallback").effectiveEdition(Instant.now()));
+            assertFalse(repository.load("fallback", "fallback").hasToken());
+            assertEquals(body, Files.readString(repository.licensePath()));
+        }
+    }
+
+    @Test
+    void malformedDecryptedEntitlementNeverGrantsPro() throws Exception {
+        String envelope = "license:\n  credential_format: \"dpapi-v1\"\n  protected_state: \"fixture\"\n";
+        for (String body : malformedEntitlements()) {
+            LicenseRepository repository = new LicenseRepository(temp, new LicenseRecordProtection() {
+                public boolean available() { return true; }
+                public String protect(String plaintext) { throw new AssertionError("unexpected write"); }
+                public String unprotect(String protectedRecord) { return body; }
+            });
+            Files.writeString(repository.licensePath(), envelope);
+            assertThrows(IOException.class, () -> repository.snapshot("fallback", "fallback"));
+            assertFalse(repository.load("fallback", "fallback").hasToken());
+            assertEquals(envelope, Files.readString(repository.licensePath()));
+        }
+    }
+
+    @Test
+    void explicitUnlimitedExpiryRemainsCompatible() throws Exception {
+        LicenseRepository repository = LicenseRepositoryFixture.create(temp);
+        Files.writeString(repository.licensePath(), legacy());
+        LicenseState restored = repository.snapshot("fallback", "fallback").state();
+        assertNull(restored.expiresAt());
+        assertEquals(TOKEN, restored.accessToken());
+        assertEquals(7, restored.offlineGraceDays());
+        assertEquals(LicenseEdition.PRO, restored.effectiveEdition(Instant.parse("2026-01-02T00:00:00Z")));
+    }
+
+    private String[] malformedEntitlements() {
+        return new String[]{
+                legacy().replace("expires_at: \"\"", "expires_at: \"invalid-date\""),
+                legacy().replace("  expires_at: \"\"\n", ""),
+                legacy().replace("2026-01-01T00:00:00Z", "invalid-date"),
+                legacy().replace("offline_grace_days: 7", "offline_grace_days: 0"),
+                legacy().replace("offline_grace_days: 7", "offline_grace_days: -1"),
+                legacy().replace("offline_grace_days: 7", "offline_grace_days: invalid"),
+                legacy().replace("offline_grace_days: 7", "offline_grace_days: 999999999999"),
+                legacy().replace("  offline_grace_days: 7\n", ""),
+                legacy().replace("status: \"active\"", "status: \"\"")
+        };
     }
 
     private LicenseState active() {

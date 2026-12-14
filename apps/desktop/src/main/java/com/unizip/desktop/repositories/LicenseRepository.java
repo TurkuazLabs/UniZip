@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/repositories
 Amac: Lisans durumunu saklamak
 Modul - Java
 Version: 0.3.1
-Aciklama: Atomik CAS, DPAPI record envelope ve kilitli legacy migration
+Aciklama: Atomik CAS, DPAPI envelope, kilitli migration ve strict entitlement alanlari
 Bagimli Oldugu Katman: Repo/Model | Config
 */
 package com.unizip.desktop.repositories;
@@ -125,6 +125,17 @@ public final class LicenseRepository {
             values = readValues(protection.unprotect(values.get(RECORD_KEY)));
             if (!values.keySet().equals(STATE_KEYS)) throw new IOException("Lisans kaydi gecersiz");
         }
+        LicenseEdition edition = LicenseEdition.fromText(values.get("edition"));
+        // A truncated Pro record must not become a perpetual or default-grace license.
+        if (edition == LicenseEdition.PRO) {
+            String status = values.get("status");
+            if (status == null || status.isBlank()
+                    || Arrays.stream(LicenseStatus.values()).noneMatch(item -> item.name().equalsIgnoreCase(status.trim()))
+                    || !values.containsKey("last_checked_at") || !values.containsKey("expires_at")
+                    || !values.containsKey("offline_grace_days")) {
+                throw new IOException("Lisans yetki alanlari eksik veya gecersiz");
+            }
+        }
         LicenseState state = new LicenseState(
                     values.getOrDefault("api_base_url", LicenseState.DEFAULT_API_BASE_URL),
                     values.getOrDefault("customer_email", ""),
@@ -132,7 +143,7 @@ public final class LicenseRepository {
                     values.getOrDefault("refresh_token", ""),
                     values.getOrDefault("device_id", fallbackDeviceId),
                     values.getOrDefault("device_name", fallbackDeviceName),
-                    LicenseEdition.fromText(values.get("edition")),
+                    edition,
                     LicenseStatus.fromText(values.get("status")),
                     parseInstant(values.get("last_checked_at")),
                     parseInstant(values.get("expires_at")),
@@ -263,14 +274,13 @@ public final class LicenseRepository {
                 .replace("\r", "\\r").replace("\n", "\\n");
     }
 
-    private Instant parseInstant(String value) {
+    private Instant parseInstant(String value) throws IOException {
+        if (value == null || value.isBlank()) return null;
         try {
-            if (value == null || value.isBlank()) {
-                return null;
-            }
             return Instant.parse(value.trim());
-        } catch (Exception exception) {
-            return null;
+        } catch (java.time.format.DateTimeParseException exception) {
+            // A malformed expiration is not the same as an explicitly unlimited license.
+            throw new IOException("Lisans zaman alani gecersiz");
         }
     }
 
@@ -278,11 +288,14 @@ public final class LicenseRepository {
         return instant == null ? "" : instant.toString();
     }
 
-    private int parseInt(String value, int fallback) {
+    private int parseInt(String value, int fallback) throws IOException {
+        if (value == null) return fallback;
         try {
-            return value == null || value.isBlank() ? fallback : Integer.parseInt(value.trim());
-        } catch (Exception exception) {
-            return fallback;
+            int parsed = Integer.parseInt(value.trim());
+            if (parsed <= 0) throw new NumberFormatException();
+            return parsed;
+        } catch (NumberFormatException exception) {
+            throw new IOException("Lisans offline grace alani gecersiz");
         }
     }
 }
