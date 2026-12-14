@@ -3,7 +3,7 @@
 // 📌 Amac: Turkuaz Entitlement API icin siparis, hak, cihaz ve teslimat verilerini yonetmek
 // 📌 Modul - FileType
 // Version: 0.2.1
-// Aciklama: Scoped token lifecycle ve guncel siparis yetki kontrolu
+// Aciklama: Scoped token lifecycle, siparis kontrolu ve mukerrer cihaz reddi
 // Bagimli Oldugu Katman: Repo/Model
 class ModelExtensionModuleTurkuazEntitlementApi extends Model {
     public function parseProjectMap($raw_map, $default_device_limit) {
@@ -99,9 +99,12 @@ class ModelExtensionModuleTurkuazEntitlementApi extends Model {
         return (int)$query->row['total'];
     }
 
-    public function findDevice($entitlement_id, $device_id) {
-        $query = $this->db->query("SELECT * FROM `" . DB_PREFIX . "turkuaz_entitlement_device` WHERE entitlement_id = '" . (int)$entitlement_id . "' AND device_id = '" . $this->db->escape($device_id) . "' LIMIT 1");
-        return $query->num_rows ? $query->row : false;
+    private function findDevice($entitlement_id, $device_id) {
+        $query = $this->db->query("SELECT * FROM `" . DB_PREFIX . "turkuaz_entitlement_device` WHERE entitlement_id = '" . (int)$entitlement_id . "' AND device_id = '" . $this->db->escape($device_id) . "' LIMIT 2");
+        if ($query->num_rows > 1) {
+            throw new \RuntimeException('Ambiguous device record');
+        }
+        return $query->num_rows === 1 ? $query->row : false;
     }
 
     // Reuse the configured paid-order status policy; never infer refund status IDs.
@@ -186,6 +189,11 @@ class ModelExtensionModuleTurkuazEntitlementApi extends Model {
                 . $scope . " AND d.status = '1' AND e.status = '1' AND (e.expires_at IS NULL OR e.expires_at > NOW()) LIMIT 2");
             // Ambiguous legacy duplicate tokens are not authoritative.
             if ($query->num_rows !== 1 || !$this->hasEligibleOrder($query->row, $statuses)) return false;
+            // Even different tokens for the same logical device indicate ambiguous legacy state.
+            $identity = $this->db->query("SELECT d.entitlement_device_id FROM " . $devices
+                . " AS d WHERE d.entitlement_id = '" . (int)$query->row['entitlement_id']
+                . "' AND d.device_id = '" . $this->db->escape($device_id) . "' LIMIT 2");
+            if ($identity->num_rows !== 1) return false;
             $this->db->query("UPDATE " . $devices . " AS d SET last_seen_at = NOW() WHERE d.entitlement_device_id = '"
                 . (int)$query->row['entitlement_device_id'] . "' AND d.token_hash = '"
                 . $this->db->escape($this->hashToken($token)) . "' AND d.status = '1'");

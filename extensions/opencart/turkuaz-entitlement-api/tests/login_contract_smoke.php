@@ -3,7 +3,7 @@
 // 📌 Amac: OpenCart 3.x controller customer service ve entitlement gate contract smoke testi
 // 📌 Modul - PHP
 // Version: 0.2.1
-// Aciklama: Customer API, activation, token scope ve siparis policy fixture
+// Aciklama: Login, token scope, siparis policy, request ve duplicate fixture
 // Bagimli Oldugu Katman: Controller | Service | Repo/Model | Tool
 
 class Controller {}
@@ -124,7 +124,8 @@ function runLoginCase($active, $activationCode = '') {
             throw new RuntimeException('Failed activation returned a token');
         }
     } elseif ($active) {
-        if (!$result['success'] || !$model->activated || empty($result['token'])) {
+        if (!$result['success'] || !$model->activated || !preg_match('/^[a-f0-9]{64}$/D', $result['token'])
+            || !preg_match('/^[a-f0-9]{64}$/D', $result['refresh_token']) || $result['token'] === $result['refresh_token']) {
             throw new RuntimeException('Valid customer login failed');
         }
     } else {
@@ -151,6 +152,7 @@ class ActivationDbStub {
     public $active = true;
     public $eligibleOrder = true;
     public $device = false;
+    public $duplicateDevice = false;
     public $count = 0;
     public $writes = 0;
     public $failWrite = false;
@@ -171,7 +173,11 @@ class ActivationDbStub {
             assertOrderScope($sql);
             return $this->result($this->eligibleOrder ? array('order_id' => 30) : false);
         }
-        if (strpos($sql, 'SELECT * FROM `fixture_turkuaz_entitlement_device`') === 0) return $this->result($this->device);
+        if (strpos($sql, 'SELECT * FROM `fixture_turkuaz_entitlement_device`') === 0) {
+            if (strpos($sql, 'LIMIT 2') === false) throw new RuntimeException('device ambiguity not checked');
+            if ($this->duplicateDevice) return (object) array('num_rows' => 2);
+            return $this->result($this->device);
+        }
         if (strpos($sql, 'SELECT COUNT(*)') === 0) return $this->result(array('total' => $this->count));
         if (strpos($sql, 'INSERT INTO ') === 0 || strpos($sql, 'UPDATE ') === 0) {
             if ($this->failWrite) throw new RuntimeException('fixture write failure');
@@ -217,6 +223,7 @@ echo "OpenCart activation SQL contract smoke PASS\n";
 class TokenDbStub {
     public $locked = false;
     public $rows = 1;
+    public $identityRows = 1;
     public $eligibleOrder = true;
     public $touches = 0;
     public $failTouch = false;
@@ -234,13 +241,19 @@ class TokenDbStub {
         if (strpos($sql, 'SELECT d.*') === 0) {
             if (!$this->locked) throw new RuntimeException('unlocked validation');
             $this->assertScope($sql);
-            return (object) array('num_rows' => $this->rows, 'row' => array('entitlement_device_id' => 9, 'customer_id' => 7,
+            return (object) array('num_rows' => $this->rows, 'row' => array('entitlement_device_id' => 9, 'entitlement_id' => 42, 'customer_id' => 7,
                 'store_id' => 7, 'order_id' => 30, 'product_id' => 12));
         }
         if (strpos($sql, 'SELECT o.order_id') === 0) {
             if (!$this->locked) throw new RuntimeException('unlocked order check');
             assertOrderScope($sql);
             return (object) array('num_rows' => $this->eligibleOrder ? 1 : 0);
+        }
+        if (strpos($sql, 'SELECT d.entitlement_device_id') === 0) {
+            if (!$this->locked || strpos($sql, "d.entitlement_id = '42'") === false
+                || strpos($sql, "d.device_id = 'fixture-device'") === false || strpos($sql, 'LIMIT 2') === false)
+                throw new RuntimeException('missing identity scope');
+            return (object) array('num_rows' => $this->identityRows);
         }
         if (strpos($sql, 'SET last_seen_at') !== false) {
             if (!$this->locked || strpos($sql, hash('sha256', 'fixture-token')) === false)
@@ -321,3 +334,48 @@ if ($model->validateToken('fixture-token', 'fixture-device', 'UNIZIP', 7, '') !=
 $model->deactivateToken('fixture-token', 'fixture-device', 'UNIZIP', 7);
 if ($db->logoutSql === '') throw new RuntimeException('revoked order logout blocked');
 echo "OpenCart order eligibility SQL contract smoke PASS\n";
+
+// Ambiguous legacy devices must not be selected or overwritten.
+$model = new ModelExtensionModuleTurkuazEntitlementApi();
+$db = new ActivationDbStub();
+$db->duplicateDevice = true;
+$model->db = $db;
+try {
+    $model->activateDevice(array('entitlement_id' => 42), 'fixture-device', 'fixture-name', 'fixture-token', '5');
+    throw new LogicException('expected duplicate denial');
+} catch (RuntimeException $failure) {
+    if ($failure->getMessage() !== 'Ambiguous device record' || $db->locked || $db->writes) throw $failure;
+}
+$db = new TokenDbStub();
+$db->identityRows = 2;
+$model->db = $db;
+if ($model->validateToken('fixture-token', 'fixture-device', 'UNIZIP', 7, '5') !== false || $db->touches || $db->locked)
+    throw new RuntimeException('duplicate device validated');
+
+foreach (array(
+    array('email' => array('bad')),
+    array('password' => 123),
+    array('device_id' => str_repeat('x', 129)),
+    array('device_name' => "bad\nname"),
+    array('project_code' => null),
+    array('token' => array('bad')),
+    array('app_version' => str_repeat('x', 65))
+) as $badInput) {
+    foreach (array('login', 'validate', 'logout') as $action) {
+        $controller = new ControllerExtensionModuleTurkuazEntitlementApi();
+        $controller->load = new LoaderStub();
+        $controller->customer = new CustomerServiceStub();
+        $controller->config = new ConfigStub();
+        $controller->response = new ResponseStub();
+        $controller->request = (object) array('post' => array_merge(array(
+            'email' => 'test@example.org', 'password' => 'test-pass',
+            'device_id' => 'fixture-device', 'token' => 'fixture-token'
+        ), $badInput), 'server' => array());
+        // No model is supplied: malformed input must fail before any model operation.
+        $controller->$action();
+        $result = json_decode($controller->response->body, true);
+        if ($result['success'] || $result['code'] !== 'invalid_input' || $controller->customer->calls !== 0)
+            throw new RuntimeException('invalid request accepted');
+    }
+}
+echo "OpenCart duplicate device and request validation smoke PASS\n";

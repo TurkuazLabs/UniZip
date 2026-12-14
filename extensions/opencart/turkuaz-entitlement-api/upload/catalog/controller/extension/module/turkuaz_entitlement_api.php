@@ -3,10 +3,15 @@
 // 📌 Amac: Turkuaz Entitlement API JSON endpointlerini saglamak
 // 📌 Modul - FileType
 // Version: 0.2.1
-// Aciklama: UniZip lisans girisi, siparis durum politikasi ve scoped token islemleri
+// Aciklama: Scoped lisans islemleri, request alan kontrolu ve CSPRNG token
 // Bagimli Oldugu Katman: Controller
 class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
     private const DEFAULT_PROJECT_CODE = 'UNIZIP';
+    private const TOKEN_BYTES = 32;
+    private const LICENSE_FIELD_LIMITS = array(
+        'email' => 254, 'password' => 4096, 'project_code' => 64,
+        'device_id' => 128, 'device_name' => 255, 'token' => 256, 'app_version' => 64
+    );
 
     public function login() {
         $this->load->model('account/customer');
@@ -17,6 +22,7 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
         }
 
         $input = $this->input();
+        if (!$this->validLicenseInput($input)) return $this->invalidLicenseInput();
         $email = isset($input['email']) ? trim($input['email']) : '';
         $password = isset($input['password']) ? (string)$input['password'] : '';
         $project_code = $this->projectCode($input);
@@ -98,7 +104,9 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
         }
 
         $input = $this->input();
+        if (!$this->validLicenseInput($input)) return $this->invalidLicenseInput();
         $token = isset($input['token']) ? trim($input['token']) : $this->bearerToken();
+        if (!$this->validLicenseInput(array('token' => $token))) return $this->invalidLicenseInput();
         $device_id = isset($input['device_id']) ? trim($input['device_id']) : '';
         $project_code = $this->projectCode($input);
 
@@ -127,7 +135,9 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
     public function logout() {
         $this->load->model('extension/module/turkuaz_entitlement_api');
         $input = $this->input();
+        if (!$this->validLicenseInput($input)) return $this->invalidLicenseInput();
         $token = isset($input['token']) ? trim($input['token']) : $this->bearerToken();
+        if (!$this->validLicenseInput(array('token' => $token))) return $this->invalidLicenseInput();
         $device_id = isset($input['device_id']) ? trim($input['device_id']) : '';
 
         if ($token && $device_id) {
@@ -266,16 +276,35 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
         } elseif (isset($this->request->server['REDIRECT_HTTP_AUTHORIZATION'])) {
             $header = $this->request->server['REDIRECT_HTTP_AUTHORIZATION'];
         }
+        if (!is_string($header)) return '';
         if (stripos($header, 'Bearer ') === 0) {
             return trim(substr($header, 7));
         }
         return '';
     }
 
-    private function token() {
-        if (function_exists('random_bytes')) {
-            return bin2hex(random_bytes(32));
+    private function validLicenseInput($input) {
+        if (!is_array($input)) return false;
+        foreach (self::LICENSE_FIELD_LIMITS as $key => $maxBytes) {
+            if (!array_key_exists($key, $input)) continue;
+            $value = $input[$key];
+            if (!is_string($value) || strlen($value) > $maxBytes || preg_match('//u', $value) !== 1) {
+                return false;
+            }
+            // Preserve passwords exactly; other protocol fields must not contain control characters.
+            if ($key !== 'password' && preg_match('/[\x00-\x1F\x7F]/', $value)) return false;
         }
-        return sha1(uniqid(mt_rand(), true)) . sha1(uniqid(mt_rand(), true));
+        return true;
+    }
+
+    private function invalidLicenseInput() {
+        return $this->json(array('success' => false, 'code' => 'invalid_input',
+            'message' => 'Invalid license request.'));
+    }
+
+    private function token() {
+        // Never downgrade to a predictable PRNG if secure randomness is unavailable.
+        if (!function_exists('random_bytes')) throw new \RuntimeException('Secure randomness unavailable');
+        return bin2hex(random_bytes(self::TOKEN_BYTES));
     }
 }
