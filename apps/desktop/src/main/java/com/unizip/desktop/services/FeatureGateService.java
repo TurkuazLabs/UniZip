@@ -35,13 +35,26 @@ public final class FeatureGateService {
         if (feature == null) return false;
         if (feature.minimumEdition() == LicenseEdition.COMMUNITY) return true;
 
-        // An authority may perform network or verified-cache I/O. Never call it
-        // from Swing's EDT, never reuse an earlier positive decision.
-        if (SwingUtilities.isEventDispatchThread()) return false;
+        return authorizePaidSession(feature) != null;
+    }
+
+    // Package-local opaque proof for the duration of a single paid operation.
+    // No reusable positive decision is stored.
+    LicenseRepository.Snapshot authorizePaidSession(AppFeature feature) {
+        if (feature == null || feature.minimumEdition() != LicenseEdition.PRO
+                || SwingUtilities.isEventDispatchThread()) return null;
         try {
             LicenseRepository.Snapshot session = licenseService.capturePaidSession();
-            if (!paidAuthority.isAuthorized(feature)) return false;
-            // Discard a decision if local session bytes changed during the request.
+            if (!paidAuthority.isAuthorized(feature)) return null;
+            return licenseService.isPaidSessionCurrent(session) ? session : null;
+        } catch (IOException | RuntimeException exception) {
+            return null;
+        }
+    }
+
+    boolean isSessionCurrent(LicenseRepository.Snapshot session) {
+        if (session == null) return false;
+        try {
             return licenseService.isPaidSessionCurrent(session);
         } catch (IOException | RuntimeException exception) {
             return false;

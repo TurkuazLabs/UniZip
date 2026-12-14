@@ -12,7 +12,7 @@ import com.unizip.desktop.models.UpdateConfig;
 import com.unizip.desktop.models.UpdateSource;
 
 public final class CommunityUpdateSourcePolicyService implements UpdateSourcePolicyService {
-    private static final String RESERVED_PAID_CHANNEL = "priority";
+    static final String RESERVED_PAID_CHANNEL = "priority";
     @Override
     public UpdateSource resolve(UpdateConfig config) {
         if (config == null) {

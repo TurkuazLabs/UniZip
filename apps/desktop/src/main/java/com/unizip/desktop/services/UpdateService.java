@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/services/Upd
 Amac: Guncelleme kontrol ve indirme
 Modul - Java
 Version: 0.3.1
-Aciklama: Fresh kanal karari, benzersiz staging ve atomik commit
+Aciklama: Paid update session guard, fresh kanal karari ve atomik commit
 Bagimli Oldugu Katman: Service | Repo/Model | Tool
 */
 package com.unizip.desktop.services;
@@ -15,6 +15,7 @@ import com.unizip.desktop.models.UpdateConfig;
 import com.unizip.desktop.models.UpdateManifest;
 import com.unizip.desktop.models.UpdateSource;
 import com.unizip.desktop.repositories.UpdateConfigRepository;
+import com.unizip.desktop.repositories.LicenseRepository;
 import com.unizip.desktop.repositories.UpdateRepository;
 import com.unizip.desktop.tools.ChecksumTool;
 import com.unizip.desktop.tools.UpdateApiTool;
@@ -82,9 +83,20 @@ public final class UpdateService {
         featureGateService.require(AppFeature.AUTO_UPDATE);
 
         UpdateSource source = requireSource(updateSourcePolicyService, config);
+        LicenseRepository.Snapshot paidSession = null;
+        if (isPaidChannel(source.channel())) {
+            paidSession = featureGateService.authorizePaidSession(AppFeature.PRIORITY_UPDATE_CHANNEL);
+            if (paidSession == null) {
+                source = config.sourceFor(UpdateConfig.DEFAULT_CHANNEL);
+            }
+        }
 
         UpdateManifest manifest =
                 updateApiTool.fetchManifest(source.manifestUrl());
+
+        if (paidSession != null && !featureGateService.isSessionCurrent(paidSession)) {
+            throw new IllegalStateException("Lisans oturumu değişti. Güncellemeleri yeniden kontrol edin.");
+        }
 
         if (!source.channel().equalsIgnoreCase(manifest.channel())) {
             updateRepository.saveCheck(Instant.now(), "");
@@ -131,6 +143,10 @@ public final class UpdateService {
         }
     }
 
+    private static boolean isPaidChannel(String channel) {
+        return CommunityUpdateSourcePolicyService.RESERVED_PAID_CHANNEL.equalsIgnoreCase(channel);
+    }
+
     public Path download(UpdateManifest manifest) throws Exception {
         if (manifest == null) {
             throw new IllegalArgumentException(
@@ -139,7 +155,15 @@ public final class UpdateService {
 
         manifest.validate();
         featureGateService.require(AppFeature.AUTO_UPDATE);
+        LicenseRepository.Snapshot paidSession = null;
+        if (isPaidChannel(manifest.channel())) {
+            paidSession = featureGateService.authorizePaidSession(AppFeature.PRIORITY_UPDATE_CHANNEL);
+            if (paidSession == null) throw new IllegalStateException("Pro güncelleme yetkisi bulunamadı");
+        }
         requireDownloadChannel(updateSourcePolicyService, config, manifest);
+        if (paidSession != null && !featureGateService.isSessionCurrent(paidSession)) {
+            throw new IllegalStateException("Lisans oturumu değişti");
+        }
         Path directory = updateRepository.downloadsDirectory().toAbsolutePath().normalize();
         String fileName = manifest.fileName();
         Path target = directory.resolve(fileName).normalize();
@@ -173,6 +197,16 @@ public final class UpdateService {
                         "Guncelleme SHA-256 dogrulamasi basarisiz");
             }
 
+            if (paidSession != null) {
+                if (!featureGateService.isSessionCurrent(paidSession)
+                        || !featureGateService.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL)) {
+                    throw new IllegalStateException("Pro güncelleme yetkisi değişti");
+                }
+                requireDownloadChannel(updateSourcePolicyService, config, manifest);
+                if (!featureGateService.isSessionCurrent(paidSession)) {
+                    throw new IllegalStateException("Lisans oturumu değişti");
+                }
+            }
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)
                     && !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
                 throw new IllegalStateException("Güncelleme hedefi değişti");

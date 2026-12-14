@@ -10,6 +10,12 @@ package com.unizip.desktop.services;
 
 import com.sun.net.httpserver.HttpServer;
 import com.unizip.desktop.models.UpdateManifest;
+import com.unizip.desktop.models.LicenseState;
+import com.unizip.desktop.models.LicenseEdition;
+import com.unizip.desktop.models.LicenseStatus;
+import com.unizip.desktop.repositories.LicenseRepositoryFixture;
+import java.time.Instant;
+import java.util.concurrent.atomic.AtomicBoolean;
 import com.unizip.desktop.repositories.LicenseRepository;
 import com.unizip.desktop.repositories.UpdateConfigRepository;
 import com.unizip.desktop.repositories.UpdateRepository;
@@ -70,6 +76,65 @@ final class UpdateDownloadIntegrationTest {
     }
 
     @Test
+    void priorityPolicyAloneCannotAuthorizePackageNetworkOrDisk() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = start(requests);
+        try {
+            UpdateService service = service(config -> config.sourceFor("priority"));
+            assertThrows(IllegalStateException.class,
+                    () -> service.download(manifest(server, "priority", digest(), payload.length)));
+            assertEquals(0, requests.get());
+            assertFalse(Files.exists(temp.resolve("updates")));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void authorizedPriorityDownloadUsesFreshDecisionAndCommits() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        AtomicInteger decisions = new AtomicInteger();
+        HttpServer server = start(requests);
+        try {
+            UpdateService service = paidService(feature -> {
+                decisions.incrementAndGet();
+                return true;
+            });
+            Path target = service.download(manifest(server, "priority", digest(), payload.length));
+            assertArrayEquals(payload, Files.readAllBytes(target));
+            assertEquals(1, requests.get());
+            assertEquals(2, decisions.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void revokedPriorityDuringDownloadDoesNotPublishPackage() throws Exception {
+        AtomicBoolean allowed = new AtomicBoolean(true);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/package.zip", exchange -> {
+            requests.incrementAndGet();
+            allowed.set(false);
+            exchange.sendResponseHeaders(200, payload.length);
+            try (var output = exchange.getResponseBody()) { output.write(payload); }
+        });
+        server.start();
+        try {
+            UpdateService service = paidService(feature -> allowed.get());
+            assertThrows(IllegalStateException.class,
+                    () -> service.download(manifest(server, "priority", digest(), payload.length)));
+            assertEquals(1, requests.get());
+            try (var files = Files.list(temp.resolve("updates"))) {
+                assertEquals(0, files.count());
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void unsafeManifestNamesCannotEscapeDownloadDirectory() {
         for (String url : new String[]{"https://example.invalid/..", "https://example.invalid/CON.zip",
                 "https://example.invalid/%2e%2e", "https://example.invalid/"}) {
@@ -89,6 +154,19 @@ final class UpdateDownloadIntegrationTest {
         return new UpdateService(new UpdateConfigRepository(yaml), new UpdateRepository(temp),
                 new UpdateApiTool(yaml), new VersionTool(), new ChecksumTool(),
                 new FeatureGateService(license), policy);
+    }
+
+    private UpdateService paidService(PaidFeatureAuthorizationService authority) throws Exception {
+        LicenseRepository repo = LicenseRepositoryFixture.create(temp);
+        DeviceFingerprintTool device = new DeviceFingerprintTool();
+        repo.save(new LicenseState(LicenseState.DEFAULT_API_BASE_URL, "fixture@example.invalid",
+                "fixture-token", "", device.deviceId(), "fixture",
+                LicenseEdition.COMMUNITY, LicenseStatus.ACTIVE, Instant.now(), null, 7, ""));
+        LicenseService license = new LicenseService(repo, new LicenseApiTool(), device);
+        SimpleYamlTool yaml = new SimpleYamlTool();
+        return new UpdateService(new UpdateConfigRepository(yaml), new UpdateRepository(temp),
+                new UpdateApiTool(yaml), new VersionTool(), new ChecksumTool(),
+                new FeatureGateService(license, authority), config -> config.sourceFor("priority"));
     }
 
     private HttpServer start(AtomicInteger requests) throws Exception {
