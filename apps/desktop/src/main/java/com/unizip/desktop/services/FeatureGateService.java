@@ -3,17 +3,20 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/services/Fea
 Amac: Community ve paid ozellik erisim sinirini dogrulamak
 Modul - Java
 Version: 0.3.1
-Aciklama: Legacy cache yetki kaynagi degildir; fresh background authority karari
+Aciklama: Fresh background authority ve local session revision guard
 Bagimli Oldugu Katman: Service | Repo/Model
 */
 package com.unizip.desktop.services;
 
 import com.unizip.desktop.models.AppFeature;
 import com.unizip.desktop.models.LicenseEdition;
+import com.unizip.desktop.repositories.LicenseRepository;
+import java.io.IOException;
 import javax.swing.SwingUtilities;
 import java.util.Objects;
 
 public final class FeatureGateService {
+    private final LicenseService licenseService;
     private final PaidFeatureAuthorizationService paidAuthority;
 
     // Keep the public constructor signature used by existing integrations.
@@ -24,7 +27,7 @@ public final class FeatureGateService {
 
     public FeatureGateService(LicenseService licenseService,
                               PaidFeatureAuthorizationService paidAuthority) {
-        Objects.requireNonNull(licenseService, "licenseService");
+        this.licenseService = Objects.requireNonNull(licenseService, "licenseService");
         this.paidAuthority = Objects.requireNonNull(paidAuthority, "paidAuthority");
     }
 
@@ -36,8 +39,11 @@ public final class FeatureGateService {
         // from Swing's EDT, never reuse an earlier positive decision.
         if (SwingUtilities.isEventDispatchThread()) return false;
         try {
-            return paidAuthority.isAuthorized(feature);
-        } catch (RuntimeException exception) {
+            LicenseRepository.Snapshot session = licenseService.capturePaidSession();
+            if (!paidAuthority.isAuthorized(feature)) return false;
+            // Discard a decision if local session bytes changed during the request.
+            return licenseService.isPaidSessionCurrent(session);
+        } catch (IOException | RuntimeException exception) {
             return false;
         }
     }

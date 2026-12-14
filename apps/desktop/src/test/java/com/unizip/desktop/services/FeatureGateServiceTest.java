@@ -20,6 +20,9 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -32,7 +35,7 @@ final class FeatureGateServiceTest {
     void legacyActiveProStateDoesNotGrantPaidAuthority() throws Exception {
         LicenseRepository repo = LicenseRepositoryFixture.create(temp);
         repo.save(new LicenseState(LicenseState.DEFAULT_API_BASE_URL, "fixture@example.invalid",
-                "fixture-token", "", "fixture-device", "fixture-name",
+                "fixture-token", "", new DeviceFingerprintTool().deviceId(), "fixture-name",
                 LicenseEdition.PRO, LicenseStatus.ACTIVE, Instant.now(), null, 7, ""));
         LicenseService license = service(repo);
         assertTrue(license.isProUsable());
@@ -43,10 +46,11 @@ final class FeatureGateServiceTest {
     }
 
     @Test
-    void paidDecisionIsFreshAndCanBeRevoked() {
+    void paidDecisionIsFreshAndCanBeRevoked() throws Exception {
+        LicenseRepository repo = activeRepository();
         AtomicBoolean authorized = new AtomicBoolean(true);
         AtomicInteger calls = new AtomicInteger();
-        FeatureGateService gate = new FeatureGateService(service(new LicenseRepository(temp)), feature -> {
+        FeatureGateService gate = new FeatureGateService(service(repo), feature -> {
             calls.incrementAndGet();
             assertEquals(AppFeature.PRIORITY_UPDATE_CHANNEL, feature);
             return authorized.get();
@@ -72,7 +76,7 @@ final class FeatureGateServiceTest {
 
     @Test
     void edtNeverInvokesPotentiallyBlockingPaidAuthority() throws Exception {
-        FeatureGateService gate = new FeatureGateService(service(new LicenseRepository(temp)),
+        FeatureGateService gate = new FeatureGateService(service(activeRepository()),
                 feature -> { throw new AssertionError("unexpected EDT call"); });
         SwingUtilities.invokeAndWait(() -> {
             assertFalse(gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
@@ -81,13 +85,87 @@ final class FeatureGateServiceTest {
     }
 
     @Test
-    void unavailableAuthorityDeniesPaidWithoutBreakingCommunity() {
-        FeatureGateService gate = new FeatureGateService(service(new LicenseRepository(temp)),
+    void unavailableAuthorityDeniesPaidWithoutBreakingCommunity() throws Exception {
+        FeatureGateService gate = new FeatureGateService(service(activeRepository()),
                 feature -> { throw new IllegalStateException("fixture unavailable"); });
         assertFalse(gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
         assertTrue(gate.isAllowed(AppFeature.AUTO_UPDATE));
         assertThrows(NullPointerException.class,
                 () -> new FeatureGateService(service(new LicenseRepository(temp)), null));
+    }
+
+    @Test
+    void signedOutOrForeignDeviceSessionNeverCallsPaidAuthority() throws Exception {
+        LicenseRepository repo = LicenseRepositoryFixture.create(temp);
+        AtomicInteger calls = new AtomicInteger();
+        FeatureGateService gate = new FeatureGateService(service(repo), feature -> {
+            calls.incrementAndGet();
+            return true;
+        });
+        assertFalse(gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
+        repo.save(activeState("foreign-device", "fixture-token"));
+        assertFalse(gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
+        repo.save(activeState(new DeviceFingerprintTool().deviceId(), "fixture-token")
+                .withRuntimeStatus(LicenseStatus.INVALID, ""));
+        assertFalse(gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
+        assertEquals(0, calls.get());
+    }
+
+    @Test
+    void positiveDecisionFromOldSessionIsDiscardedAfterLogoutOrAccountChange() throws Exception {
+        for (boolean logout : new boolean[]{true, false}) {
+            LicenseRepository repo = activeRepository();
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            FeatureGateService gate = new FeatureGateService(service(repo), feature -> {
+                entered.countDown();
+                try {
+                    return release.await(15, TimeUnit.SECONDS);
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            });
+            try (var executor = Executors.newSingleThreadExecutor()) {
+                var pending = executor.submit(() -> gate.isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
+                try {
+                    assertTrue(entered.await(10, TimeUnit.SECONDS));
+                    LicenseRepository other = LicenseRepositoryFixture.create(temp);
+                    String device = new DeviceFingerprintTool().deviceId();
+                    if (logout) other.save(LicenseState.community(LicenseState.DEFAULT_API_BASE_URL, device, "fixture"));
+                    else other.save(activeState(device, "new-account-token"));
+                    release.countDown();
+                    assertFalse(pending.get(10, TimeUnit.SECONDS));
+                } finally {
+                    release.countDown();
+                }
+            }
+        }
+    }
+
+    @Test
+    void legacyCommunityEditionMayUseExplicitAuthorityWithoutLocalProClaim() throws Exception {
+        LicenseRepository repo = LicenseRepositoryFixture.create(temp);
+        String device = new DeviceFingerprintTool().deviceId();
+        repo.save(new LicenseState(LicenseState.DEFAULT_API_BASE_URL, "fixture@example.invalid",
+                "fixture-token", "", device, "fixture", LicenseEdition.COMMUNITY,
+                LicenseStatus.ACTIVE, Instant.now(), null, 7, ""));
+        LicenseService license = service(repo);
+        assertFalse(license.isProUsable());
+        assertTrue(new FeatureGateService(license, feature -> true)
+                .isAllowed(AppFeature.PRIORITY_UPDATE_CHANNEL));
+    }
+
+    private LicenseRepository activeRepository() throws Exception {
+        LicenseRepository repo = LicenseRepositoryFixture.create(temp);
+        repo.save(activeState(new DeviceFingerprintTool().deviceId(), "fixture-token"));
+        return repo;
+    }
+
+    private LicenseState activeState(String device, String token) {
+        return new LicenseState(LicenseState.DEFAULT_API_BASE_URL, "fixture@example.invalid",
+                token, "", device, "fixture", LicenseEdition.PRO, LicenseStatus.ACTIVE,
+                Instant.now(), null, 7, "");
     }
 
     private LicenseService service(LicenseRepository repo) {

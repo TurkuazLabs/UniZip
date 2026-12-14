@@ -201,6 +201,12 @@ public final class LicenseRepository {
         compareRevisionAndSave(expected.revision, replacement);
     }
 
+    // Read-only exact revision check; never decodes or mutates the current record.
+    public boolean isCurrent(Snapshot expected) throws IOException {
+        java.util.Objects.requireNonNull(expected, "expected");
+        return Arrays.equals(expected.revision, revision(readBytes()));
+    }
+
     public void compareAndSave(Snapshot expected, LicenseState replacement) throws IOException {
         java.util.Objects.requireNonNull(expected, "expected");
         compareRevisionAndSave(expected.revision, replacement);

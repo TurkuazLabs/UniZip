@@ -39,6 +39,25 @@ public final class LicenseService {
         return licenseRepository.snapshot(deviceFingerprintTool.deviceId(), deviceFingerprintTool.deviceName());
     }
 
+    // A local session is necessary for the paid feature lifecycle, not proof of entitlement.
+    // The opaque revision stays in the service layer; do not forward legacy credentials.
+    LicenseRepository.Snapshot capturePaidSession() throws java.io.IOException {
+        LicenseRepository.Snapshot expected = snapshot();
+        LicenseState state = expected.state();
+        if (!state.hasToken()
+                || !deviceFingerprintTool.deviceId().equals(state.deviceId())
+                || (state.status() != LicenseStatus.ACTIVE && state.status() != LicenseStatus.OFFLINE)) {
+            throw new java.io.IOException("Etkin yerel lisans oturumu bulunamadi");
+        }
+        licenseApiTool.validateBaseUrl(state.apiBaseUrl());
+        return expected;
+    }
+
+    boolean isPaidSessionCurrent(LicenseRepository.Snapshot expected) throws java.io.IOException {
+        return licenseRepository.isCurrent(expected)
+                && deviceFingerprintTool.deviceId().equals(expected.state().deviceId());
+    }
+
     private LicenseState commit(LicenseRepository.Snapshot expected, LicenseState replacement)
             throws java.io.IOException {
         licenseRepository.compareAndSave(expected, replacement);
