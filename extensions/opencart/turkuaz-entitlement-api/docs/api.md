@@ -100,3 +100,11 @@ GOAL: SQL stub ile yakalanamayan MyISAM lock/alias ve concurrency hatalarini ger
 ### P0.11.16.1 - CI fixture ad cakismasi
 
 Run 49387878052: PHP 8.3 readline extension'i case-insensitive global function readLine ile cakisti; MariaDB service ve PHP setup basarili, DB assertion'lari baslamadan fatal exit 255 oldu. Commit 4752a7a readWorkerLine adina gecti. Fixture helper isimleri ayrica fixture prefix'i ile izole edilir. PHP lint kapsamina tests dizini de eklenir. Uygulama model/controller ve DB semasi degismez; gercek DB acceptance yeniden CI ile dogrulanmalidir.
+
+### P0.11.16 - Dogrulama sonucu
+
+Commit e77b23a, CI 49388318646: MariaDB license lifecycle integration PASS, OpenCart smoke PASS, Java 159 toplam / 157 pass / 2 skipped. Bu gercek izole MariaDB kanitidir; production kurulum kabul testi degildir.
+
+## P0.11.17 - Lisans HTTP request siniri (aday)
+
+GOAL: login/validate/logout raw body 16 KiB limit, POST ve JSON/form content type kontrolu; duplicate decoded key, nested/non-string JSON, malformed/trailing body ve duplicate form field reddi. Flat string contract icin JSON string tokenlari PHP json_decode ile cozulur. Raw body bozuksa PHP post fallback yoktur. Form-urlencoded eski istemciler korunur; multipart/GET/text/plain kabul edilmez. Body ve Bearer token beraber verilirse eslesmelidir. JSON response no-store. NON-GOALS: game pending/deliver request parser degisikligi, rate limiting, reverse proxy limits, release. BLOCKERS: yeni CI, gercek HTTP SAPI/proxy test, web server body limit ve rate limiting. PHP okuyucu en fazla 16385 byte okur; web server/PHP tarafinda onceden buffer edilen istek icin altyapi limiti ayrica gereklidir.

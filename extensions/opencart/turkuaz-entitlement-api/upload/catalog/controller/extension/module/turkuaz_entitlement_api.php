@@ -3,8 +3,10 @@
 // 📌 Amac: Turkuaz Entitlement API JSON endpointlerini saglamak
 // 📌 Modul - FileType
 // Version: 0.2.1
-// Aciklama: Scoped lisans islemleri, request alan kontrolu ve CSPRNG token
+// Aciklama: Scoped lisans islemleri ve bounded HTTP request decoder
 // Bagimli Oldugu Katman: Controller
+require_once DIR_SYSTEM . 'library/turkuaz_entitlement/license_request.php';
+
 class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
     private const DEFAULT_PROJECT_CODE = 'UNIZIP';
     private const TOKEN_BYTES = 32;
@@ -21,7 +23,7 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
             return $this->json(array('success' => false, 'code' => 'disabled', 'message' => 'Turkuaz Entitlement API disabled.'));
         }
 
-        $input = $this->input();
+        $input = $this->licenseInput();
         if (!$this->validLicenseInput($input)) return $this->invalidLicenseInput();
         $email = isset($input['email']) ? trim($input['email']) : '';
         $password = isset($input['password']) ? (string)$input['password'] : '';
@@ -103,10 +105,13 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
             return $this->json(array('success' => false, 'code' => 'disabled', 'message' => 'Turkuaz Entitlement API disabled.'));
         }
 
-        $input = $this->input();
+        $input = $this->licenseInput();
         if (!$this->validLicenseInput($input)) return $this->invalidLicenseInput();
-        $token = isset($input['token']) ? trim($input['token']) : $this->bearerToken();
-        if (!$this->validLicenseInput(array('token' => $token))) return $this->invalidLicenseInput();
+        $bearer = $this->bearerToken();
+        $token = isset($input['token']) ? trim($input['token']) : $bearer;
+        if (!$this->validLicenseInput(array('token' => $token))
+            || !$this->validLicenseInput(array('token' => $bearer))
+            || ($bearer !== '' && isset($input['token']) && !hash_equals($bearer, $token))) return $this->invalidLicenseInput();
         $device_id = isset($input['device_id']) ? trim($input['device_id']) : '';
         $project_code = $this->projectCode($input);
 
@@ -134,10 +139,13 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
 
     public function logout() {
         $this->load->model('extension/module/turkuaz_entitlement_api');
-        $input = $this->input();
+        $input = $this->licenseInput();
         if (!$this->validLicenseInput($input)) return $this->invalidLicenseInput();
-        $token = isset($input['token']) ? trim($input['token']) : $this->bearerToken();
-        if (!$this->validLicenseInput(array('token' => $token))) return $this->invalidLicenseInput();
+        $bearer = $this->bearerToken();
+        $token = isset($input['token']) ? trim($input['token']) : $bearer;
+        if (!$this->validLicenseInput(array('token' => $token))
+            || !$this->validLicenseInput(array('token' => $bearer))
+            || ($bearer !== '' && isset($input['token']) && !hash_equals($bearer, $token))) return $this->invalidLicenseInput();
         $device_id = isset($input['device_id']) ? trim($input['device_id']) : '';
 
         if ($token && $device_id) {
@@ -255,6 +263,16 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
         return function_exists('hash_equals') ? hash_equals($secret, $given) : $secret === $given;
     }
 
+    // License routes never fall back to PHP's already-collapsed POST fields.
+    private function licenseInput() {
+        return TurkuazEntitlementLicenseRequest::decode($this->readLicenseBody(), $this->request->server);
+    }
+
+    protected function readLicenseBody() {
+        return file_get_contents('php://input', false, null, 0, TurkuazEntitlementLicenseRequest::MAX_BODY_BYTES + 1);
+    }
+
+    // Legacy game delivery contract remains out of scope.
     private function input() {
         $raw = file_get_contents('php://input');
         $json = json_decode($raw, true);
@@ -266,6 +284,7 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
 
     private function json($payload) {
         $this->response->addHeader('Content-Type: application/json; charset=utf-8');
+        $this->response->addHeader('Cache-Control: no-store');
         $this->response->setOutput(json_encode($payload));
     }
 

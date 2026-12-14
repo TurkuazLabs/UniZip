@@ -95,10 +95,18 @@ class ResponseStub {
     public function setOutput($output) { $this->body = $output; }
 }
 
+define('DIR_SYSTEM', dirname(__DIR__) . '/upload/system/');
 require_once dirname(__DIR__) . '/upload/catalog/controller/extension/module/turkuaz_entitlement_api.php';
 
+class LicenseControllerFixture extends ControllerExtensionModuleTurkuazEntitlementApi {
+    public $rawBody = null;
+    protected function readLicenseBody() {
+        return $this->rawBody === null ? json_encode($this->request->post) : $this->rawBody;
+    }
+}
+
 function runLoginCase($active, $activationCode = '') {
-    $controller = new ControllerExtensionModuleTurkuazEntitlementApi();
+    $controller = new LicenseControllerFixture();
     $controller->load = new LoaderStub();
     $controller->customer = new CustomerServiceStub();
     $controller->model_account_customer = new CustomerModelStub();
@@ -112,7 +120,7 @@ function runLoginCase($active, $activationCode = '') {
         'email' => 'test@example.org',
         'password' => 'test-pass',
         'device_id' => 'smoke-device'
-    ), 'server' => array());
+    ), 'server' => array('REQUEST_METHOD' => 'POST', 'CONTENT_TYPE' => 'application/json'));
 
     $controller->login();
     $result = json_decode($controller->response->body, true);
@@ -362,7 +370,7 @@ foreach (array(
     array('app_version' => str_repeat('x', 65))
 ) as $badInput) {
     foreach (array('login', 'validate', 'logout') as $action) {
-        $controller = new ControllerExtensionModuleTurkuazEntitlementApi();
+        $controller = new LicenseControllerFixture();
         $controller->load = new LoaderStub();
         $controller->customer = new CustomerServiceStub();
         $controller->config = new ConfigStub();
@@ -370,7 +378,7 @@ foreach (array(
         $controller->request = (object) array('post' => array_merge(array(
             'email' => 'test@example.org', 'password' => 'test-pass',
             'device_id' => 'fixture-device', 'token' => 'fixture-token'
-        ), $badInput), 'server' => array());
+        ), $badInput), 'server' => array('REQUEST_METHOD' => 'POST', 'CONTENT_TYPE' => 'application/json'));
         // No model is supplied: malformed input must fail before any model operation.
         $controller->$action();
         $result = json_decode($controller->response->body, true);
@@ -379,3 +387,53 @@ foreach (array(
     }
 }
 echo "OpenCart duplicate device and request validation smoke PASS\n";
+
+// Raw HTTP body contract: malformed data must never fall through to populated POST.
+$headers = array('REQUEST_METHOD' => 'POST', 'CONTENT_TYPE' => 'application/json; charset=UTF-8');
+$valid = json_encode(array('email' => 'test@example.org', 'password' => 'p"ass', 'device_id' => 'd', 'project_code' => 'UNIZIP'));
+$decoded = TurkuazEntitlementLicenseRequest::decode($valid, $headers);
+if (!is_array($decoded) || $decoded['device_id'] !== 'd') throw new RuntimeException('valid JSON denied');
+$escaped = TurkuazEntitlementLicenseRequest::decode('{"\u0074oken":"a","device_id":"d"}', $headers);
+if ($escaped['token'] !== 'a') throw new RuntimeException('escaped key denied');
+foreach (array(
+    '{"token":"a","token":"b"}',
+    '{"token":"a","\u0074oken":"b"}',
+    '{"token":"a",}',
+    '{"token":"a"}{}',
+    '{"token":{"token":"a"}}',
+    '{"token":true}',
+    '{"token":"\uD800"}',
+    '[]', 'null', '', '{"token":"a"',
+    '{"token":"a"}' . str_repeat(' ', TurkuazEntitlementLicenseRequest::MAX_BODY_BYTES)
+) as $badBody) {
+    if (TurkuazEntitlementLicenseRequest::decode($badBody, $headers) !== null)
+        throw new RuntimeException('invalid JSON body accepted');
+    $controller = new LicenseControllerFixture();
+    $controller->load = new LoaderStub();
+    $controller->customer = new CustomerServiceStub();
+    $controller->config = new ConfigStub();
+    $controller->response = new ResponseStub();
+    $controller->rawBody = $badBody;
+    $controller->request = (object) array('post' => array('email' => 'test@example.org',
+        'password' => 'test-pass', 'device_id' => 'fixture-device'), 'server' => $headers);
+    $controller->login();
+    $result = json_decode($controller->response->body, true);
+    if ($result['success'] || $result['code'] !== 'invalid_input' || $controller->customer->calls !== 0)
+        throw new RuntimeException('malformed body reached authentication');
+}
+$form = array('REQUEST_METHOD' => 'POST', 'CONTENT_TYPE' => 'application/x-www-form-urlencoded');
+$decoded = TurkuazEntitlementLicenseRequest::decode('password=a%2Bb+z&device_id=d', $form);
+if ($decoded['password'] !== 'a+b z') throw new RuntimeException('valid form denied');
+foreach (array('token=a&%74oken=b', 'token=a&token=b', 'token%5B%5D=a', 'token=%GG', 'token') as $badForm) {
+    if (TurkuazEntitlementLicenseRequest::decode($badForm, $form) !== null)
+        throw new RuntimeException('ambiguous form accepted');
+}
+foreach (array(
+    array('REQUEST_METHOD' => 'GET', 'CONTENT_TYPE' => 'application/json'),
+    array('REQUEST_METHOD' => 'POST', 'CONTENT_TYPE' => 'text/plain'),
+    array('REQUEST_METHOD' => 'POST', 'CONTENT_TYPE' => 'application/json', 'CONTENT_LENGTH' => '1')
+) as $badHeaders) {
+    if (TurkuazEntitlementLicenseRequest::decode($valid, $badHeaders) !== null)
+        throw new RuntimeException('invalid HTTP envelope accepted');
+}
+echo "OpenCart bounded HTTP request smoke PASS\n";
