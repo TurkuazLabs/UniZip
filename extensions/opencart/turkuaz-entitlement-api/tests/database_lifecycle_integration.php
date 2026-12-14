@@ -76,7 +76,7 @@ if (isset($argv[1]) && $argv[1] === '--worker') {
     exit(0);
 }
 
-function readLine($stream) {
+function readWorkerLine($stream) {
     stream_set_timeout($stream, 20);
     $line = fgets($stream);
     if ($line === false || stream_get_meta_data($stream)['timed_out']) throw new RuntimeException('Worker timeout');
@@ -92,14 +92,14 @@ function race($id) {
             if (!is_resource($process)) throw new RuntimeException('Worker start failed');
             $workers[$device] = array($process, $pipes);
         }
-        foreach ($workers as $worker) check(readLine($worker[1][1]) === 'READY', 'Worker not ready');
+        foreach ($workers as $worker) check(readWorkerLine($worker[1][1]) === 'READY', 'Worker not ready');
         foreach ($workers as $worker) {
             fwrite($worker[1][0], "GO\n");
             fflush($worker[1][0]);
         }
         $outcomes = array();
         foreach ($workers as $device => $worker) {
-            $outcomes[$device] = json_decode(readLine($worker[1][1]), true);
+            $outcomes[$device] = json_decode(readWorkerLine($worker[1][1]), true);
         }
         foreach ($workers as $device => $worker) {
             foreach ($worker[1] as $pipe) fclose($pipe);
