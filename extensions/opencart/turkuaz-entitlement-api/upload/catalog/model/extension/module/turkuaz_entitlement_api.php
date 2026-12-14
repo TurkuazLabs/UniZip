@@ -3,7 +3,7 @@
 // 📌 Amac: Turkuaz Entitlement API icin siparis, hak, cihaz ve teslimat verilerini yonetmek
 // 📌 Modul - FileType
 // Version: 0.2.1
-// Aciklama: Multi-store entitlement ve seri cihaz aktivasyonu
+// Aciklama: Multi-store entitlement, seri aktivasyon ve token scope
 // Bagimli Oldugu Katman: Repo/Model
 class ModelExtensionModuleTurkuazEntitlementApi extends Model {
     public function parseProjectMap($raw_map, $default_device_limit) {
@@ -140,24 +140,43 @@ class ModelExtensionModuleTurkuazEntitlementApi extends Model {
         return (int)$this->db->getLastId();
     }
 
-    public function findByToken($token, $device_id, $project_code) {
-        $token_hash = $this->hashToken($token);
-        $sql = "SELECT d.*, e.entitlement_type, e.entitlement_code, e.store_id, e.expires_at FROM `" . DB_PREFIX . "turkuaz_entitlement_device` d INNER JOIN `" . DB_PREFIX . "turkuaz_entitlement` e ON (d.entitlement_id = e.entitlement_id) WHERE d.token_hash = '" . $this->db->escape($token_hash) . "' AND d.device_id = '" . $this->db->escape($device_id) . "' AND d.status = '1' AND e.status = '1' AND (e.expires_at IS NULL OR e.expires_at > NOW())";
-        if ($project_code !== '') {
-            $sql .= " AND d.project_code = '" . $this->db->escape(strtoupper($project_code)) . "'";
+    // Use both the entitlement and device scope; a token is not a cross-store credential.
+    private function tokenScope($token, $device_id, $project_code, $store_id) {
+        return "d.token_hash = '" . $this->db->escape($this->hashToken($token))
+            . "' AND d.device_id = '" . $this->db->escape($device_id)
+            . "' AND d.project_code = '" . $this->db->escape(strtoupper($project_code))
+            . "' AND e.project_code = d.project_code AND e.customer_id = d.customer_id"
+            . " AND e.store_id = '" . (int)$store_id . "' AND e.entitlement_type = 'SOFTWARE_LICENSE'";
+    }
+
+    public function validateToken($token, $device_id, $project_code, $store_id) {
+        $devices = "`" . DB_PREFIX . "turkuaz_entitlement_device`";
+        $entitlements = "`" . DB_PREFIX . "turkuaz_entitlement`";
+        $scope = $this->tokenScope($token, $device_id, $project_code, $store_id);
+        // MyISAM: serialize lookup and touch with login rotation and logout.
+        // Alias names must match in LOCK TABLES and subsequent SQL statements.
+        $this->db->query("LOCK TABLES " . $devices . " AS d WRITE, " . $entitlements . " AS e READ");
+        try {
+            $query = $this->db->query("SELECT d.*, e.entitlement_type, e.entitlement_code, e.store_id, e.expires_at FROM "
+                . $devices . " AS d INNER JOIN " . $entitlements . " AS e ON (d.entitlement_id = e.entitlement_id) WHERE "
+                . $scope . " AND d.status = '1' AND e.status = '1' AND (e.expires_at IS NULL OR e.expires_at > NOW()) LIMIT 2");
+            // Ambiguous legacy duplicate tokens are not authoritative.
+            if ($query->num_rows !== 1) return false;
+            $this->db->query("UPDATE " . $devices . " AS d SET last_seen_at = NOW() WHERE d.entitlement_device_id = '"
+                . (int)$query->row['entitlement_device_id'] . "' AND d.token_hash = '"
+                . $this->db->escape($this->hashToken($token)) . "' AND d.status = '1'");
+            return $query->row;
+        } finally {
+            $this->db->query("UNLOCK TABLES");
         }
-        $sql .= " LIMIT 1";
-        $query = $this->db->query($sql);
-        return $query->num_rows ? $query->row : false;
     }
 
-    public function touchDevice($entitlement_device_id) {
-        $this->db->query("UPDATE `" . DB_PREFIX . "turkuaz_entitlement_device` SET last_seen_at = NOW() WHERE entitlement_device_id = '" . (int)$entitlement_device_id . "'");
-    }
-
-    public function deactivateToken($token, $device_id) {
-        $token_hash = $this->hashToken($token);
-        $this->db->query("UPDATE `" . DB_PREFIX . "turkuaz_entitlement_device` SET status = '0', last_seen_at = NOW() WHERE token_hash = '" . $this->db->escape($token_hash) . "' AND device_id = '" . $this->db->escape($device_id) . "'");
+    public function deactivateToken($token, $device_id, $project_code, $store_id) {
+        // Single joined statement: no stale device-id-only write after token rotation.
+        $this->db->query("UPDATE `" . DB_PREFIX . "turkuaz_entitlement_device` AS d INNER JOIN `"
+            . DB_PREFIX . "turkuaz_entitlement` AS e ON (d.entitlement_id = e.entitlement_id)"
+            . " SET d.status = '0', d.last_seen_at = NOW() WHERE "
+            . $this->tokenScope($token, $device_id, $project_code, $store_id) . " AND d.status = '1'");
     }
 
     public function pendingGameEntitlements($project_code, $customer_id) {

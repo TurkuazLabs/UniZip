@@ -36,7 +36,9 @@ Basarili yanit:
   "entitlement_type": "SOFTWARE_LICENSE",
   "entitlement_code": "UNIZIP_PRO",
   "token": "...",
-  "refresh_token": "..."
+  "refresh_token": "...",
+  "offline_grace_days": 7,
+  "expires_at": "2099-01-01T00:00:00+00:00"
 }
 ```
 
@@ -78,3 +80,7 @@ X-Turkuaz-Api-Secret: server-secret
 ## P0.11.12 - Sunucu cihaz aktivasyon guvenligi (aday)
 
 GOAL: mevcut login akisi icinde cihaz limitinin yarista asilmasini engellemek. MyISAM tablolarinda entitlement READ + device WRITE table lock altinda guncel status/expiry ve cihaz limiti tekrar kontrol edilir. Pasif cihaz reactivation yeni slot gerektirir; aktif cihaz token yenilemesi gerektirmez. Hata halinde token donulmez, lock finally ile birakilir. Mevcut unique entitlement index ile duplicate-safe upsert kullanilir. DB hesabinda LOCK TABLES yetkisi gereklidir. ACCEPTANCE: controller denial ve SQL ordering fixture; gercek MySQL/MariaDB concurrent test ayri kapidir. NON-GOALS: engine migration, yeni API, release. BLOCKERS: gercek DB privilege/concurrency, legacy duplicate cleanup ve validate/logout scope/race. Eski binary paralel yazimlari garanti kapsaminda degildir.
+
+## P0.11.13 - Token scope ve lifecycle (aday)
+
+GOAL: validate/logout islemlerini token hash, device, project, store ve entitlement/customer eslesmesiyle sinirlamak. Store kimligi request body yerine config_store_id'den gelir; eksik project_code mevcut UNIZIP varsayilanina duser. Validate lookup + touch MyISAM alias table lock altinda serilestirilir; duplicate aktif token sonucu reddedilir. Logout tek joined UPDATE ile sadece ilgili tokeni iptal eder; token rotation sonrasi eski token yeni oturumu iptal edemez. DB hatasinda success donulmez. ACCEPTANCE: scope, ambiguous token, touch failure, lock release SQL fixture ve mevcut CI. NON-GOALS: schema migration, duplicate deletion, release. BLOCKERS: gercek MySQL/MariaDB multi-connection test, lock privileges, response delivery race (validation karari lock birakildiktan sonra iptal olabilir), legacy duplicates ve order revocation politikasi. Fixture SQL sirasi gercek DB kaniti degildir.

@@ -3,7 +3,7 @@
 // 📌 Amac: Turkuaz Entitlement API JSON endpointlerini saglamak
 // 📌 Modul - FileType
 // Version: 0.2.1
-// Aciklama: UniZip lisans girisi, seri aktivasyon ve oyun hak teslim endpointleri
+// Aciklama: UniZip lisans girisi, scoped token islemleri ve oyun hak teslim endpointleri
 // Bagimli Oldugu Katman: Controller
 class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
     private const DEFAULT_PROJECT_CODE = 'UNIZIP';
@@ -99,18 +99,22 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
         $input = $this->input();
         $token = isset($input['token']) ? trim($input['token']) : $this->bearerToken();
         $device_id = isset($input['device_id']) ? trim($input['device_id']) : '';
-        $project_code = isset($input['project_code']) ? strtoupper(trim($input['project_code'])) : '';
+        $project_code = $this->projectCode($input);
 
         if (!$token || !$device_id) {
             return $this->json(array('success' => false, 'code' => 'missing_token', 'message' => 'Token and device_id are required.'));
         }
 
-        $device = $this->model_extension_module_turkuaz_entitlement_api->findByToken($token, $device_id, $project_code);
+        try {
+            $device = $this->model_extension_module_turkuaz_entitlement_api->validateToken($token, $device_id,
+                $project_code, (int)$this->config->get('config_store_id'));
+        } catch (\Exception $exception) {
+            return $this->json(array('success' => false, 'code' => 'validation_failed', 'message' => 'Entitlement validation unavailable.'));
+        }
         if (!$device) {
             return $this->json(array('success' => false, 'code' => 'invalid_token', 'message' => 'Entitlement token is invalid.'));
         }
 
-        $this->model_extension_module_turkuaz_entitlement_api->touchDevice((int)$device['entitlement_device_id']);
         $this->load->model('account/customer');
         $customer = $this->model_account_customer->getCustomer((int)$device['customer_id']);
         $email = $customer && isset($customer['email']) ? $customer['email'] : '';
@@ -125,7 +129,12 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
         $device_id = isset($input['device_id']) ? trim($input['device_id']) : '';
 
         if ($token && $device_id) {
-            $this->model_extension_module_turkuaz_entitlement_api->deactivateToken($token, $device_id);
+            try {
+                $this->model_extension_module_turkuaz_entitlement_api->deactivateToken($token, $device_id,
+                    $this->projectCode($input), (int)$this->config->get('config_store_id'));
+            } catch (\Exception $exception) {
+                return $this->json(array('success' => false, 'code' => 'logout_failed', 'message' => 'Entitlement logout unavailable.'));
+            }
         }
 
         return $this->json(array('success' => true, 'code' => 'logged_out', 'message' => 'Entitlement session closed.'));

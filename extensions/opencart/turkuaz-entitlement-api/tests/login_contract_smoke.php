@@ -3,7 +3,7 @@
 // 📌 Amac: OpenCart 3.x controller customer service ve entitlement gate contract smoke testi
 // 📌 Modul - PHP
 // Version: 0.2.1
-// Aciklama: Giris icin customer API ve expired entitlement engelini sahte bagimliliklarla dogrular
+// Aciklama: Customer API, activation ve token scope SQL fixture
 // Bagimli Oldugu Katman: Controller | Service | Repo/Model | Tool
 
 class Controller {}
@@ -203,3 +203,69 @@ try {
     if ($failure->getMessage() !== 'fixture write failure' || $db->locked) throw $failure;
 }
 echo "OpenCart activation SQL contract smoke PASS\n";
+
+// Token scope and serialized validation SQL contract; no live DB claim.
+class TokenDbStub {
+    public $locked = false;
+    public $rows = 1;
+    public $touches = 0;
+    public $failTouch = false;
+    public $logoutSql = '';
+    public function escape($value) { return addslashes($value); }
+    public function query($sql) {
+        if (strpos($sql, 'LOCK TABLES ') === 0) {
+            if (strpos($sql, ' AS d WRITE') === false || strpos($sql, ' AS e READ') === false)
+                throw new RuntimeException('incorrect alias lock');
+            $this->locked = true;
+            return;
+        }
+        if ($sql === 'UNLOCK TABLES') { $this->locked = false; return; }
+        if (strpos($sql, 'SELECT d.*') === 0) {
+            if (!$this->locked) throw new RuntimeException('unlocked validation');
+            $this->assertScope($sql);
+            return (object) array('num_rows' => $this->rows, 'row' => array('entitlement_device_id' => 9));
+        }
+        if (strpos($sql, 'SET last_seen_at') !== false) {
+            if (!$this->locked || strpos($sql, hash('sha256', 'fixture-token')) === false)
+                throw new RuntimeException('unscoped touch');
+            if ($this->failTouch) throw new RuntimeException('fixture touch failure');
+            $this->touches++;
+            return;
+        }
+        if (strpos($sql, "SET d.status = '0'") !== false) {
+            $this->assertScope($sql);
+            $this->logoutSql = $sql;
+            return;
+        }
+        throw new RuntimeException('unexpected token query');
+    }
+    private function assertScope($sql) {
+        foreach (array("d.token_hash = '" . hash('sha256', 'fixture-token') . "'",
+            "d.device_id = 'fixture-device'", "d.project_code = 'UNIZIP'", "e.project_code = d.project_code",
+            "e.customer_id = d.customer_id", "e.store_id = '7'", "e.entitlement_type = 'SOFTWARE_LICENSE'") as $required) {
+            if (strpos($sql, $required) === false) throw new RuntimeException('missing token scope');
+        }
+    }
+}
+foreach (array(0, 1, 2) as $rows) {
+    $model = new ModelExtensionModuleTurkuazEntitlementApi();
+    $db = new TokenDbStub();
+    $db->rows = $rows;
+    $model->db = $db;
+    $result = $model->validateToken('fixture-token', 'fixture-device', 'UNIZIP', 7);
+    if (($result !== false) !== ($rows === 1) || $db->locked || $db->touches !== ($rows === 1 ? 1 : 0))
+        throw new RuntimeException('token validation contract failed');
+    $model->deactivateToken('fixture-token', 'fixture-device', 'UNIZIP', 7);
+    if ($db->logoutSql === '') throw new RuntimeException('logout missing');
+}
+$model = new ModelExtensionModuleTurkuazEntitlementApi();
+$db = new TokenDbStub();
+$db->failTouch = true;
+$model->db = $db;
+try {
+    $model->validateToken('fixture-token', 'fixture-device', 'UNIZIP', 7);
+    throw new LogicException('expected touch failure');
+} catch (RuntimeException $failure) {
+    if ($failure->getMessage() !== 'fixture touch failure' || $db->locked) throw $failure;
+}
+echo "OpenCart token scope SQL contract smoke PASS\n";
