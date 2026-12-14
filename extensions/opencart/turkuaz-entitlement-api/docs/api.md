@@ -1,9 +1,11 @@
-# 📄 Dosya Yolu: docs/api.md
-# 📌 Amac: Turkuaz Entitlement API JSON endpoint sozlesmesini tanimlamak
-# 📌 Modul - FileType
-# Version: 0.2.0
-# Aciklama: UniZip lisans ve Ragnar teslim endpointleri icin request/response dokumu
+<!--
+Dosya Yolu: REPO_ROOT/extensions/opencart/turkuaz-entitlement-api/docs/api.md
+Amac: Turkuaz Entitlement API sozlesmesi
+Modul - Markdown
+Version: 0.2.1
+Aciklama: UniZip lisans ve oyun teslim endpointleri
 Bagimli Oldugu Katman: Controller | Tool | Config
+-->
 
 # Login
 
@@ -72,3 +74,7 @@ X-Turkuaz-Api-Secret: server-secret
   "character_id": "char-1"
 }
 ```
+
+## P0.11.12 - Sunucu cihaz aktivasyon guvenligi (aday)
+
+GOAL: mevcut login akisi icinde cihaz limitinin yarista asilmasini engellemek. MyISAM tablolarinda entitlement READ + device WRITE table lock altinda guncel status/expiry ve cihaz limiti tekrar kontrol edilir. Pasif cihaz reactivation yeni slot gerektirir; aktif cihaz token yenilemesi gerektirmez. Hata halinde token donulmez, lock finally ile birakilir. Mevcut unique entitlement index ile duplicate-safe upsert kullanilir. DB hesabinda LOCK TABLES yetkisi gereklidir. ACCEPTANCE: controller denial ve SQL ordering fixture; gercek MySQL/MariaDB concurrent test ayri kapidir. NON-GOALS: engine migration, yeni API, release. BLOCKERS: gercek DB privilege/concurrency, legacy duplicate cleanup ve validate/logout scope/race. Eski binary paralel yazimlari garanti kapsaminda degildir.

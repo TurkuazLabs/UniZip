@@ -26,6 +26,7 @@ class CustomerModelStub {
 class EntitlementModelStub {
     public $active = true;
     public $activated = false;
+    public $activationCode = '';
 
     public function parseProjectMap($raw, $limit) {
         return array(12 => array(
@@ -62,7 +63,9 @@ class EntitlementModelStub {
     }
 
     public function activateDevice($entitlement, $device, $device_name, $token) {
+        if ($this->activationCode !== '') return array('success' => false, 'code' => $this->activationCode);
         $this->activated = true;
+        return array('success' => true, 'entitlement' => $entitlement);
     }
 }
 
@@ -93,13 +96,14 @@ class ResponseStub {
 
 require_once dirname(__DIR__) . '/upload/catalog/controller/extension/module/turkuaz_entitlement_api.php';
 
-function runLoginCase($active) {
+function runLoginCase($active, $activationCode = '') {
     $controller = new ControllerExtensionModuleTurkuazEntitlementApi();
     $controller->load = new LoaderStub();
     $controller->customer = new CustomerServiceStub();
     $controller->model_account_customer = new CustomerModelStub();
     $model = new EntitlementModelStub();
     $model->active = $active;
+    $model->activationCode = $activationCode;
     $controller->model_extension_module_turkuaz_entitlement_api = $model;
     $controller->config = new ConfigStub();
     $controller->response = new ResponseStub();
@@ -114,7 +118,11 @@ function runLoginCase($active) {
     if ($controller->customer->calls !== 1) {
         throw new RuntimeException('OpenCart customer service not invoked');
     }
-    if ($active) {
+    if ($activationCode !== '') {
+        if ($result['success'] || $result['code'] !== $activationCode || isset($result['token']) || $model->activated) {
+            throw new RuntimeException('Failed activation returned a token');
+        }
+    } elseif ($active) {
         if (!$result['success'] || !$model->activated || empty($result['token'])) {
             throw new RuntimeException('Valid customer login failed');
         }
@@ -128,4 +136,70 @@ function runLoginCase($active) {
 
 runLoginCase(true);
 runLoginCase(false);
+runLoginCase(true, 'device_limit');
+runLoginCase(true, 'entitlement_inactive');
+runLoginCase(true, 'activation_failed');
 echo "OpenCart entitlement login smoke PASS\n";
+
+// SQL ordering fixture; real DB concurrency remains an integration gate.
+define('DB_PREFIX', 'fixture_');
+class Model { public $db; }
+require_once dirname(__DIR__) . '/upload/catalog/model/extension/module/turkuaz_entitlement_api.php';
+class ActivationDbStub {
+    public $locked = false;
+    public $active = true;
+    public $device = false;
+    public $count = 0;
+    public $writes = 0;
+    public $failWrite = false;
+    public function escape($s) { return addslashes($s); }
+    public function getLastId() { return 99; }
+    public function query($sql) {
+        if (strpos($sql, 'LOCK TABLES ') === 0) { $this->locked = true; return; }
+        if ($sql === 'UNLOCK TABLES') { $this->locked = false; return; }
+        if (!$this->locked) throw new RuntimeException('query outside lock');
+        if (strpos($sql, 'SELECT * FROM `fixture_turkuaz_entitlement`') === 0) {
+            return $this->result($this->active ? array('entitlement_id' => 42, 'device_limit' => 1,
+                'customer_id' => 7, 'project_code' => 'UNIZIP') : false);
+        }
+        if (strpos($sql, 'SELECT * FROM `fixture_turkuaz_entitlement_device`') === 0) return $this->result($this->device);
+        if (strpos($sql, 'SELECT COUNT(*)') === 0) return $this->result(array('total' => $this->count));
+        if (strpos($sql, 'INSERT INTO ') === 0 || strpos($sql, 'UPDATE ') === 0) {
+            if ($this->failWrite) throw new RuntimeException('fixture write failure');
+            $this->writes++;
+            return;
+        }
+        throw new RuntimeException('unexpected query');
+    }
+    private function result($row) { return (object) array('num_rows' => $row === false ? 0 : 1, 'row' => $row); }
+}
+foreach (array(
+    array(true, false, 0, 'ok'),
+    array(true, false, 1, 'device_limit'),
+    array(true, array('entitlement_device_id' => 3, 'status' => 0), 1, 'device_limit'),
+    array(true, array('entitlement_device_id' => 3, 'status' => 1), 1, 'ok'),
+    array(true, array('entitlement_device_id' => 3, 'status' => 0), 0, 'ok'),
+    array(false, false, 0, 'entitlement_inactive')
+) as $case) {
+    $model = new ModelExtensionModuleTurkuazEntitlementApi();
+    $db = new ActivationDbStub();
+    list($db->active, $db->device, $db->count, $expected) = $case;
+    $model->db = $db;
+    $result = $model->activateDevice(array('entitlement_id' => 42), 'fixture-device', 'fixture-name', 'fixture-token');
+    if ($db->locked || $result['success'] !== ($expected === 'ok')
+        || $db->writes !== ($expected === 'ok' ? 1 : 0)
+        || ($expected !== 'ok' && $result['code'] !== $expected)) {
+        throw new RuntimeException('Activation SQL contract failed: ' . $expected);
+    }
+}
+$model = new ModelExtensionModuleTurkuazEntitlementApi();
+$db = new ActivationDbStub();
+$db->failWrite = true;
+$model->db = $db;
+try {
+    $model->activateDevice(array('entitlement_id' => 42), 'fixture-device', 'fixture-name', 'fixture-token');
+    throw new LogicException('expected write failure');
+} catch (RuntimeException $failure) {
+    if ($failure->getMessage() !== 'fixture write failure' || $db->locked) throw $failure;
+}
+echo "OpenCart activation SQL contract smoke PASS\n";

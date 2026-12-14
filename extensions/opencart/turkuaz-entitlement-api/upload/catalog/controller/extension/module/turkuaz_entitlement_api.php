@@ -3,7 +3,7 @@
 // 📌 Amac: Turkuaz Entitlement API JSON endpointlerini saglamak
 // 📌 Modul - FileType
 // Version: 0.2.1
-// Aciklama: UniZip lisans girisi, token dogrulama ve Ragnar benzeri oyun hak teslim endpointleri
+// Aciklama: UniZip lisans girisi, seri aktivasyon ve oyun hak teslim endpointleri
 // Bagimli Oldugu Katman: Controller
 class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
     private const DEFAULT_PROJECT_CODE = 'UNIZIP';
@@ -67,19 +67,23 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
         }
 
         if ($entitlement['entitlement_type'] === 'SOFTWARE_LICENSE') {
-            $device_limit = max(1, (int)$entitlement['device_limit']);
-            $existing_device = $this->model_extension_module_turkuaz_entitlement_api->findDevice((int)$entitlement['entitlement_id'], $device_id);
-            $active_count = $this->model_extension_module_turkuaz_entitlement_api->activeDeviceCount((int)$entitlement['entitlement_id']);
-
-            if (!$existing_device && $active_count >= $device_limit) {
-                return $this->json(array('success' => false, 'code' => 'device_limit', 'message' => 'Device limit reached.'));
+            try {
+                $token = $this->token();
+                $refresh_token = $this->token();
+                $activation = $this->model_extension_module_turkuaz_entitlement_api->activateDevice($entitlement, $device_id, $device_name, $token);
+            } catch (\Exception $exception) {
+                return $this->json(array('success' => false, 'code' => 'activation_failed', 'message' => 'Device activation unavailable.'));
             }
-
-            $token = $this->token();
-            $refresh_token = $this->token();
-            $this->model_extension_module_turkuaz_entitlement_api->activateDevice($entitlement, $device_id, $device_name, $token);
-
-            return $this->json($this->successPayload($customer['email'], $entitlement, $token, $refresh_token));
+            if (!$activation['success']) {
+                $code = $activation['code'];
+                $messages = array('device_limit' => 'Device limit reached.',
+                    'entitlement_inactive' => 'Entitlement expired or inactive.',
+                    'activation_failed' => 'Device activation unavailable.');
+                return $this->json(array('success' => false,
+                    'code' => isset($messages[$code]) ? $code : 'activation_failed',
+                    'message' => isset($messages[$code]) ? $messages[$code] : $messages['activation_failed']));
+            }
+            return $this->json($this->successPayload($customer['email'], $activation['entitlement'], $token, $refresh_token));
         }
 
         return $this->json($this->successPayload($customer['email'], $entitlement, '', ''));

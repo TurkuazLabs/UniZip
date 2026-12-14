@@ -3,7 +3,7 @@
 // 📌 Amac: Turkuaz Entitlement API icin siparis, hak, cihaz ve teslimat verilerini yonetmek
 // 📌 Modul - FileType
 // Version: 0.2.1
-// Aciklama: Multi-store ve project_code bazli lisans/item entitlement repository modelidir
+// Aciklama: Multi-store entitlement ve seri cihaz aktivasyonu
 // Bagimli Oldugu Katman: Repo/Model
 class ModelExtensionModuleTurkuazEntitlementApi extends Model {
     public function parseProjectMap($raw_map, $default_device_limit) {
@@ -77,7 +77,7 @@ class ModelExtensionModuleTurkuazEntitlementApi extends Model {
             $expires_sql = "DATE_ADD(NOW(), INTERVAL " . (int)$map['duration_days'] . " DAY)";
         }
 
-        $this->db->query("INSERT INTO `" . DB_PREFIX . "turkuaz_entitlement` SET store_id = '" . (int)$store_id . "', project_code = '" . $this->db->escape($map['project_code']) . "', customer_id = '" . (int)$customer_id . "', order_id = '" . (int)$order_id . "', product_id = '" . (int)$product_id . "', entitlement_type = '" . $this->db->escape($map['entitlement_type']) . "', entitlement_code = '" . $this->db->escape($map['entitlement_code']) . "', quantity = '" . (int)$map['quantity'] . "', device_limit = '" . (int)$map['device_limit'] . "', status = '1', expires_at = " . $expires_sql . ", created_at = NOW(), updated_at = NOW()");
+        $this->db->query("INSERT INTO `" . DB_PREFIX . "turkuaz_entitlement` SET store_id = '" . (int)$store_id . "', project_code = '" . $this->db->escape($map['project_code']) . "', customer_id = '" . (int)$customer_id . "', order_id = '" . (int)$order_id . "', product_id = '" . (int)$product_id . "', entitlement_type = '" . $this->db->escape($map['entitlement_type']) . "', entitlement_code = '" . $this->db->escape($map['entitlement_code']) . "', quantity = '" . (int)$map['quantity'] . "', device_limit = '" . (int)$map['device_limit'] . "', status = '1', expires_at = " . $expires_sql . ", created_at = NOW(), updated_at = NOW() ON DUPLICATE KEY UPDATE entitlement_id = LAST_INSERT_ID(entitlement_id)");
 
         $entitlement_id = (int)$this->db->getLastId();
         $created = $this->db->query("SELECT * FROM `" . DB_PREFIX . "turkuaz_entitlement` WHERE entitlement_id = '" . (int)$entitlement_id . "' LIMIT 1");
@@ -104,9 +104,32 @@ class ModelExtensionModuleTurkuazEntitlementApi extends Model {
         return $query->num_rows ? $query->row : false;
     }
 
+    // Installed tables are MyISAM: serialize the entire check/write, not just INSERT.
     public function activateDevice($entitlement, $device_id, $device_name, $token) {
+        $id = (int)$entitlement['entitlement_id'];
+        $this->db->query("LOCK TABLES `" . DB_PREFIX . "turkuaz_entitlement` READ, `" . DB_PREFIX . "turkuaz_entitlement_device` WRITE");
+        try {
+            $query = $this->db->query("SELECT * FROM `" . DB_PREFIX . "turkuaz_entitlement` WHERE entitlement_id = '" . $id . "' AND status = '1' AND entitlement_type = 'SOFTWARE_LICENSE' AND (expires_at IS NULL OR expires_at > NOW()) LIMIT 1");
+            if (!$query->num_rows) {
+                return array('success' => false, 'code' => 'entitlement_inactive');
+            }
+            $current = $query->row;
+            $device = $this->findDevice($id, $device_id);
+            if ((!$device || (int)$device['status'] !== 1)
+                && $this->activeDeviceCount($id) >= max(1, (int)$current['device_limit'])) {
+                return array('success' => false, 'code' => 'device_limit');
+            }
+            $written = $this->writeDeviceActivation($current, $device, $device_id, $device_name, $token);
+            return $written > 0
+                ? array('success' => true, 'entitlement' => $current)
+                : array('success' => false, 'code' => 'activation_failed');
+        } finally {
+            $this->db->query("UNLOCK TABLES");
+        }
+    }
+
+    private function writeDeviceActivation($entitlement, $device, $device_id, $device_name, $token) {
         $token_hash = $this->hashToken($token);
-        $device = $this->findDevice((int)$entitlement['entitlement_id'], $device_id);
 
         if ($device) {
             $this->db->query("UPDATE `" . DB_PREFIX . "turkuaz_entitlement_device` SET token_hash = '" . $this->db->escape($token_hash) . "', device_name = '" . $this->db->escape($device_name) . "', status = '1', last_seen_at = NOW() WHERE entitlement_device_id = '" . (int)$device['entitlement_device_id'] . "'");
