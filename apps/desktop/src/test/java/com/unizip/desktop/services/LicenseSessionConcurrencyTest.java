@@ -80,7 +80,7 @@ final class LicenseSessionConcurrencyTest {
         LicenseRepository repo = LicenseRepositoryFixture.create(temp);
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/login", exchange -> reply(exchange, 200,
-                "{\"success\":true,\"edition\":\"pro\",\"license_status\":\"active\",\"token\":\"recovered-token\"}"));
+                "{\"success\":true,\"edition\":\"pro\",\"license_status\":\"active\",\"token\":\"recovered-token\",\"expires_at\":\"2099-01-01T00:00:00Z\",\"offline_grace_days\":7}"));
         server.start();
         try {
             String endpoint = "http://127.0.0.1:" + server.getAddress().getPort();
@@ -138,7 +138,7 @@ final class LicenseSessionConcurrencyTest {
                 entered.countDown();
                 try {
                     if (!release.await(15, TimeUnit.SECONDS)) throw new IOException("Test gate timeout");
-                    reply(exchange, 200, "{\"success\":true,\"token\":\"stale-token\",\"edition\":\"pro\"}");
+                    reply(exchange, 200, "{\"success\":true,\"token\":\"stale-token\",\"edition\":\"pro\",\"license_status\":\"active\",\"expires_at\":\"2099-01-01T00:00:00Z\",\"offline_grace_days\":7}");
                 } catch (InterruptedException exception) {
                     Thread.currentThread().interrupt();
                     exchange.close();
@@ -182,14 +182,14 @@ final class LicenseSessionConcurrencyTest {
                 entered.countDown();
                 try {
                     if (!release.await(15, TimeUnit.SECONDS)) throw new IOException("Test gate timeout");
-                    reply(exchange, status, "{\"success\":true,\"edition\":\"pro\",\"license_status\":\"active\"}");
+                    reply(exchange, status, "{\"success\":true,\"edition\":\"pro\",\"license_status\":\"active\",\"expires_at\":\"2099-01-01T00:00:00Z\",\"offline_grace_days\":7}");
                 } catch (InterruptedException exception) {
                     Thread.currentThread().interrupt();
                     exchange.close();
                 }
             });
             server.createContext("/login", exchange -> reply(exchange, 200,
-                    "{\"success\":true,\"edition\":\"pro\",\"license_status\":\"active\",\"token\":\"new-token\"}"));
+                    "{\"success\":true,\"edition\":\"pro\",\"license_status\":\"active\",\"token\":\"new-token\",\"expires_at\":\"2099-01-01T00:00:00Z\",\"offline_grace_days\":7}"));
             server.createContext("/logout", exchange -> reply(exchange, 200, "{\"success\":true}"));
             server.start();
             try {

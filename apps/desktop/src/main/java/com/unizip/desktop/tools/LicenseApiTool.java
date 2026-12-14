@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/tools/Licens
 Amac: Lisans API istek ve cevaplarini yonetmek
 Modul - Java
 Version: 0.3.1
-Aciklama: HTTPS endpoint, redirect ve TLS hata siniri; HTTP yetki reddi ayrimi
+Aciklama: HTTPS, HTTP yetki reddi ve strict JSON response contract
 Bagimli Oldugu Katman: Tool | Repo/Model
 */
 package com.unizip.desktop.tools;
@@ -20,12 +20,27 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Locale;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.core.StreamReadConstraints;
+import com.fasterxml.jackson.core.io.JsonStringEncoder;
 
 public final class LicenseApiTool {
     private static final String PROJECT_CODE = "UNIZIP";
+    private static final int MAX_RESPONSE_CHARS = 65536;
+    private static final Set<String> TEXT_FIELDS = Set.of("code", "message", "token",
+            "refresh_token", "customer_email", "edition", "license_status", "expires_at",
+            "project_code", "entitlement_type");
+    private static final JsonFactory JSON = JsonFactory.builder()
+            .streamReadConstraints(StreamReadConstraints.builder()
+                    .maxNestingDepth(16).maxStringLength(16384).maxNumberLength(32).build())
+            .build()
+            .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+            .disable(JsonParser.Feature.INCLUDE_SOURCE_IN_LOCATION);
 
     private static final String OPENCART_ROUTE = "route=extension/module/turkuaz_entitlement_api";
     private final HttpClient httpClient;
@@ -104,10 +119,14 @@ public final class LicenseApiTool {
             Thread.currentThread().interrupt();
             throw new LicenseApiConnectionException("Lisans sunucusu istegi kesildi", exception);
         }
-        return decodeResponse(response.statusCode(), response.body());
+        return decodeResponse(response.statusCode(), response.body(), action);
     }
 
     LicenseApiResponse decodeResponse(int statusCode, String body) throws LicenseApiConnectionException {
+        return decodeResponse(statusCode, body, "validate");
+    }
+
+    LicenseApiResponse decodeResponse(int statusCode, String body, String action) throws LicenseApiConnectionException {
         // An explicit authentication/authorization denial is authoritative, not an outage.
         // Never trust entitlement claims from the body of a denied request.
         if (statusCode == 401 || statusCode == 403) {
@@ -122,7 +141,7 @@ public final class LicenseApiTool {
         if (statusCode < 200 || statusCode >= 300) {
             throw new IllegalStateException("License API HTTP " + statusCode);
         }
-        return parseResponse(body);
+        return parseResponse(body, action);
     }
 
     public String validateBaseUrl(String apiBaseUrl) {
@@ -169,24 +188,71 @@ public final class LicenseApiTool {
         return URI.create(base + (base.endsWith("/") ? "" : "/") + action);
     }
 
-    private LicenseApiResponse parseResponse(String json) {
-        boolean success = readBoolean(json, "success");
-        String statusText = readString(json, "license_status");
-        if (statusText.isBlank()) {
-            statusText = success ? "active" : "invalid";
+    private LicenseApiResponse parseResponse(String json, String action) {
+        if (json == null || json.length() > MAX_RESPONSE_CHARS) throw invalidResponse();
+        Map<String, Object> fields = new HashMap<>();
+        try (JsonParser parser = JSON.createParser(json)) {
+            if (parser.nextToken() != JsonToken.START_OBJECT) throw invalidResponse();
+            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                if (parser.currentToken() != JsonToken.FIELD_NAME) throw invalidResponse();
+                String name = parser.currentName();
+                JsonToken type = parser.nextToken();
+                if (type == null) throw invalidResponse();
+                if (TEXT_FIELDS.contains(name)) {
+                    if (type != JsonToken.VALUE_STRING) throw invalidResponse();
+                    fields.put(name, parser.getText());
+                } else if ("success".equals(name)) {
+                    if (type != JsonToken.VALUE_TRUE && type != JsonToken.VALUE_FALSE) throw invalidResponse();
+                    fields.put(name, type == JsonToken.VALUE_TRUE);
+                } else if ("offline_grace_days".equals(name)) {
+                    if (type != JsonToken.VALUE_NUMBER_INT) throw invalidResponse();
+                    fields.put(name, parser.getIntValue());
+                } else {
+                    // Ignore forward-compatible fields, never interpret nested claims.
+                    parser.skipChildren();
+                }
+            }
+            if (parser.nextToken() != null) throw invalidResponse();
+        } catch (java.io.IOException exception) {
+            // Parser messages may contain server-supplied credentials; do not propagate them.
+            throw invalidResponse();
         }
-        return new LicenseApiResponse(
-                success,
-                readString(json, "code"),
-                readString(json, "message"),
-                readString(json, "token"),
-                readString(json, "refresh_token"),
-                readString(json, "customer_email"),
-                LicenseEdition.fromText(readString(json, "edition")),
-                LicenseStatus.fromText(statusText),
-                readInstant(json, "expires_at"),
-                readInt(json, "offline_grace_days", 7)
-        );
+        if (!(fields.get("success") instanceof Boolean success)) throw invalidResponse();
+        String code = text(fields, "code");
+        String message = text(fields, "message");
+        if (!success || "logout".equals(action)) {
+            return new LicenseApiResponse(success, code, message, "", "", "",
+                    LicenseEdition.COMMUNITY, LicenseStatus.INVALID, null, 7);
+        }
+        String edition = text(fields, "edition");
+        String status = text(fields, "license_status");
+        String token = text(fields, "token");
+        if (!Set.of("community", "pro").contains(edition)
+                || !Set.of("active", "offline", "expired", "invalid").contains(status)
+                || ("login".equals(action) && token.isBlank())
+                || (fields.containsKey("project_code") && !PROJECT_CODE.equals(text(fields, "project_code")))
+                || ("pro".equals(edition) && fields.containsKey("entitlement_type")
+                    && !"SOFTWARE_LICENSE".equals(text(fields, "entitlement_type")))
+                || !(fields.get("offline_grace_days") instanceof Integer grace) || grace <= 0) {
+            throw invalidResponse();
+        }
+        Instant expiry;
+        try {
+            expiry = Instant.parse(text(fields, "expires_at"));
+        } catch (java.time.format.DateTimeParseException exception) {
+            throw invalidResponse();
+        }
+        return new LicenseApiResponse(true, code, message, token, text(fields, "refresh_token"),
+                text(fields, "customer_email"), LicenseEdition.fromText(edition),
+                LicenseStatus.fromText(status), expiry, grace);
+    }
+
+    private String text(Map<String, Object> fields, String name) {
+        return (String) fields.getOrDefault(name, "");
+    }
+
+    private IllegalStateException invalidResponse() {
+        return new IllegalStateException("Lisans API yaniti gecersiz");
     }
 
     private String jsonPair(String key, String value) {
@@ -194,66 +260,6 @@ public final class LicenseApiTool {
     }
 
     private String escapeJson(String value) {
-        if (value == null) {
-            return "";
-        }
-        return value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "");
-    }
-
-    private String readString(String json, String key) {
-        if (json == null || key == null) {
-            return "";
-        }
-        Pattern pattern = Pattern.compile("\\\"" + Pattern.quote(key) + "\\\"\\s*:\\s*\\\"((?:\\\\.|[^\\\"])*)\\\"");
-        Matcher matcher = pattern.matcher(json);
-        if (!matcher.find()) {
-            return "";
-        }
-        return unescapeJson(matcher.group(1));
-    }
-
-    private boolean readBoolean(String json, String key) {
-        if (json == null || key == null) {
-            return false;
-        }
-        Pattern pattern = Pattern.compile("\\\"" + Pattern.quote(key) + "\\\"\\s*:\\s*(true|false|1|0)", Pattern.CASE_INSENSITIVE);
-        Matcher matcher = pattern.matcher(json);
-        if (!matcher.find()) {
-            return false;
-        }
-        String value = matcher.group(1).toLowerCase(Locale.ROOT);
-        return "true".equals(value) || "1".equals(value);
-    }
-
-    private int readInt(String json, String key, int fallback) {
-        if (json == null || key == null) {
-            return fallback;
-        }
-        Pattern pattern = Pattern.compile("\\\"" + Pattern.quote(key) + "\\\"\\s*:\\s*(\\d+)");
-        Matcher matcher = pattern.matcher(json);
-        if (!matcher.find()) {
-            return fallback;
-        }
-        try {
-            return Integer.parseInt(matcher.group(1));
-        } catch (Exception exception) {
-            return fallback;
-        }
-    }
-
-    private Instant readInstant(String json, String key) {
-        try {
-            String value = readString(json, key);
-            return value.isBlank() ? null : Instant.parse(value);
-        } catch (Exception exception) {
-            return null;
-        }
-    }
-
-    private String unescapeJson(String value) {
-        if (value == null) {
-            return "";
-        }
-        return value.replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\");
+        return new String(JsonStringEncoder.getInstance().quoteAsString(value == null ? "" : value));
     }
 }
