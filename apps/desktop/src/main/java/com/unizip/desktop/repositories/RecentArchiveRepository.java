@@ -10,6 +10,8 @@ package com.unizip.desktop.repositories;
 
 import java.io.IOException;
 import com.unizip.desktop.tools.AtomicUserDataWriteTool;
+import com.unizip.desktop.tools.UserDataFileLockTool;
+import java.nio.file.LinkOption;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,12 +38,22 @@ public final class RecentArchiveRepository {
     }
 
     public List<Path> readRecentArchives() {
-        if (!Files.exists(recentPath)) {
+        try {
+            return readForMutation();
+        } catch (IOException exception) {
             return new ArrayList<>();
         }
+    }
+
+    private List<Path> readForMutation() throws IOException {
+        if (Files.notExists(recentPath, LinkOption.NOFOLLOW_LINKS)) {
+            return new ArrayList<>();
+        }
+        if (!Files.isRegularFile(recentPath, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Recent archive state must be a regular file");
+        }
         List<Path> result = new ArrayList<>();
-        try {
-            for (String line : Files.readAllLines(recentPath, StandardCharsets.UTF_8)) {
+        for (String line : Files.readAllLines(recentPath, StandardCharsets.UTF_8)) {
                 String trimmed = line.trim();
                 if (!trimmed.startsWith("- ")) {
                     continue;
@@ -50,9 +62,6 @@ public final class RecentArchiveRepository {
                 if (!value.isBlank()) {
                     result.add(Path.of(value));
                 }
-            }
-        } catch (IOException exception) {
-            return new ArrayList<>();
         }
         return result;
     }
@@ -61,27 +70,29 @@ public final class RecentArchiveRepository {
         if (archivePath == null) {
             return;
         }
-        Path absolutePath = archivePath.toAbsolutePath().normalize();
-        Set<String> uniquePaths = new LinkedHashSet<>();
-        uniquePaths.add(absolutePath.toString());
-        for (Path recentArchive : readRecentArchives()) {
-            if (recentArchive != null) {
+        UserDataFileLockTool.runLocked(recentPath, () -> {
+            Path absolutePath = archivePath.toAbsolutePath().normalize();
+            Set<String> uniquePaths = new LinkedHashSet<>();
+            uniquePaths.add(absolutePath.toString());
+            for (Path recentArchive : readForMutation()) {
                 uniquePaths.add(recentArchive.toAbsolutePath().normalize().toString());
             }
-        }
-        writeRecentArchives(uniquePaths.stream().limit(MAX_RECENT_ARCHIVES).map(Path::of).toList());
+            writeRecentArchives(uniquePaths.stream().limit(MAX_RECENT_ARCHIVES).map(Path::of).toList());
+        });
     }
 
     public void clearRecentArchives() throws IOException {
-        writeRecentArchives(List.of());
+        UserDataFileLockTool.runLocked(recentPath, () -> writeRecentArchives(List.of()));
     }
 
     public void pruneMissingArchives() throws IOException {
-        List<Path> existing = readRecentArchives().stream()
-                .filter(Files::exists)
-                .limit(MAX_RECENT_ARCHIVES)
-                .toList();
-        writeRecentArchives(existing);
+        UserDataFileLockTool.runLocked(recentPath, () -> {
+            List<Path> existing = readForMutation().stream()
+                    .filter(Files::exists)
+                    .limit(MAX_RECENT_ARCHIVES)
+                    .toList();
+            writeRecentArchives(existing);
+        });
     }
 
     private void writeRecentArchives(List<Path> archives) throws IOException {

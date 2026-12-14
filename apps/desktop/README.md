@@ -138,3 +138,7 @@ Explicit install/repair alti HKCU menu root'una launcher open command tabanli `U
 ### Kalici userdata atomik yazim (P0.11.4)
 
 Settings, recent archives, legacy license ve update state dosyalari ayni dizinde benzersiz staging dosyasina UTF-8 yazilir, force edilir ve ATOMIC_MOVE + REPLACE_EXISTING ile yayinlanir. Atomik move desteklenmezse hata ile durur; truncate/copy fallback yoktur. Mevcut symlink veya normal olmayan hedef reddedilir. Bu degisiklik yaris halinde kayip guncellemeyi, parent junction/TOCTOU veya elektrik kesintisi sonrasi directory durability'yi garanti etmez. History append, process lock ve eski veri migration ayri kapilardir. Pro signed lease cache degismez.
+
+### Cross-process userdata locks (P0.11.5)
+
+Recent archive add/prune/clear ve history append/clear islemleri ayri kalici `.lock` sidecar dosyalari uzerinde OS file lock ile serilestirilir. Recent read-modify-write tek lock kapsami icindedir; okunamayan dosya sessizce bos listeyle overwrite edilmez. 3 saniyelik acquisition timeout ve interrupt handling vardir; lock silinmez (inode race onlenir). History hata davranisi onceki best-effort sozlesmesidir; timeout log kaybina neden olabilir. Islem kilidi cooperative'dir; eski binary, harici editor, untrusted parent path veya network filesystem icin tam garanti yoktur. Settings snapshot, legacy license stale-session ve update state RMW ayri kapilardir. Iki gercek child JVM ve thread contention regresyonlari CI kabulune tabidir.
