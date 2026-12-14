@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/MainApp.java
 Amac: UniZip masaustu runtime bootstrap
 Modul - Java
 Version: 0.3.1
-Aciklama: Runtime identity Windows kayit servisine aktarilir; public ve private kompozisyon korunur
+Aciklama: Windows identity ve paid authority runtime kompozisyonundan aktarilir
 Bagimli Oldugu Katman: Controller | Service | View
 */
 package com.unizip.desktop;
@@ -114,7 +114,8 @@ public final class MainApp {
         RecentArchiveService recentArchiveService = new RecentArchiveService(new RecentArchiveRepository(userDataDirectory));
         LicenseService licenseService = new LicenseService(new LicenseRepository(userDataDirectory), new LicenseApiTool(), new DeviceFingerprintTool());
         LicenseGuardService licenseGuardService = new LicenseGuardService(licenseService);
-        FeatureGateService featureGateService = new FeatureGateService(licenseService);
+        FeatureGateService featureGateService = new FeatureGateService(licenseService,
+                runtimeServices.paidFeatureAuthorizationService());
         ChecksumTool checksumTool = new ChecksumTool();
         UpdateService updateService = new UpdateService(
                 new UpdateConfigRepository(yamlTool),
