@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/services/Lic
 Amac: Lisans oturumu ve runtime erisim kurallarini yonetmek
 Modul - Java
 Version: 0.3.1
-Aciklama: Network disinda CAS, fresh local state, stale response ve endpoint izolasyonu
+Aciklama: Network disinda CAS, explicit login recovery ve endpoint izolasyonu
 Bagimli Oldugu Katman: Service
 */
 package com.unizip.desktop.services;
@@ -61,14 +61,17 @@ public final class LicenseService {
     public LicenseState login(String apiBaseUrl, String email, char[] password) throws Exception {
         validateLoginInput(apiBaseUrl, email, password);
         String validatedBaseUrl = licenseApiTool.validateBaseUrl(apiBaseUrl);
-        LicenseRepository.Snapshot expected = snapshot();
+        LicenseRepository.LoginRevision expected = licenseRepository.beginLogin();
         String deviceId = deviceFingerprintTool.deviceId();
         String deviceName = deviceFingerprintTool.deviceName();
         LicenseApiResponse response = licenseApiTool.login(validatedBaseUrl, email.trim(), new String(password), deviceId, deviceName, AppVersion.CURRENT);
         if (!response.success()) {
             throw new IllegalStateException(response.message().isBlank() ? "Lisans girisi basarisiz" : response.message());
         }
-        return commit(expected, new LicenseState(
+        if (response.accessToken().isBlank()) {
+            throw new IllegalStateException("Lisans girişinde token alınamadı");
+        }
+        LicenseState replacement = new LicenseState(
                 validatedBaseUrl,
                 response.customerEmail().isBlank() ? email.trim() : response.customerEmail(),
                 response.accessToken(),
@@ -81,7 +84,9 @@ public final class LicenseService {
                 response.expiresAt(),
                 response.offlineGraceDays(),
                 response.message()
-        ));
+        );
+        licenseRepository.completeLogin(expected, replacement);
+        return replacement;
     }
 
     public LicenseState validateOnline() throws Exception {

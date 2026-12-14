@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/repositories
 Amac: Lisans durumunu saklamak
 Modul - Java
 Version: 0.3.1
-Aciklama: Atomik CAS, DPAPI envelope, kilitli migration ve strict entitlement alanlari
+Aciklama: Atomik CAS, DPAPI envelope, strict entitlement ve login recovery
 Bagimli Oldugu Katman: Repo/Model | Config
 */
 package com.unizip.desktop.repositories;
@@ -24,6 +24,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.UUID;
 import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -64,7 +65,7 @@ public final class LicenseRepository {
             return snapshot(fallbackDeviceId, fallbackDeviceName).state();
         } catch (Exception exception) {
             return LicenseState.community(LicenseState.DEFAULT_API_BASE_URL, fallbackDeviceId, fallbackDeviceName)
-                    .withMessage("Lisans kaydi okunamadi");
+                    .withMessage("Lisans kaydı okunamadı. Yeniden giriş yapın.");
         }
     }
 
@@ -82,19 +83,23 @@ public final class LicenseRepository {
     }
 
     public Snapshot snapshot(String fallbackDeviceId, String fallbackDeviceName) throws IOException {
-        String content = readContent();
-        Snapshot initial = decodeSnapshot(content, fallbackDeviceId, fallbackDeviceName);
+        byte[] raw = readBytes();
+        String content = decodeContent(raw);
+        Snapshot initial = decodeSnapshot(content, fallbackDeviceId, fallbackDeviceName, revision(raw));
         if (!requiresMigration(content, initial.state())) return initial;
 
         // Re-read under the same lock used by CAS. Never overwrite a newer login/logout
         // or publish a plaintext fallback if protection fails.
         Snapshot[] migrated = new Snapshot[1];
         UserDataFileLockTool.runLocked(licensePath, () -> {
-            String current = readContent();
-            Snapshot latest = decodeSnapshot(current, fallbackDeviceId, fallbackDeviceName);
+            byte[] currentRaw = readBytes();
+            String current = decodeContent(currentRaw);
+            Snapshot latest = decodeSnapshot(current, fallbackDeviceId, fallbackDeviceName, revision(currentRaw));
             if (requiresMigration(current, latest.state())) {
                 saveLocked(latest.state());
-                latest = decodeSnapshot(readContent(), fallbackDeviceId, fallbackDeviceName);
+                byte[] migratedRaw = readBytes();
+                latest = decodeSnapshot(decodeContent(migratedRaw), fallbackDeviceId, fallbackDeviceName,
+                        revision(migratedRaw));
             }
             migrated[0] = latest;
         });
@@ -110,8 +115,8 @@ public final class LicenseRepository {
                 || state.edition() == LicenseEdition.PRO;
     }
 
-    private Snapshot decodeSnapshot(String content, String fallbackDeviceId, String fallbackDeviceName)
-            throws IOException {
+    private Snapshot decodeSnapshot(String content, String fallbackDeviceId, String fallbackDeviceName,
+                                    byte[] revision) throws IOException {
         if (content == null) {
             return new Snapshot(LicenseState.community(LicenseState.DEFAULT_API_BASE_URL,
                     fallbackDeviceId, fallbackDeviceName), null);
@@ -150,30 +155,60 @@ public final class LicenseRepository {
                     parseInt(values.get("offline_grace_days"), 7),
                     values.getOrDefault("message", "")
         );
-        return new Snapshot(state, revision(content));
+        return new Snapshot(state, revision);
     }
 
-    private String readContent() throws IOException {
+    private byte[] readBytes() throws IOException {
         if (Files.notExists(licensePath, LinkOption.NOFOLLOW_LINKS)) return null;
         if (!Files.isRegularFile(licensePath, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("License state must be a regular file");
         }
-        return Files.readString(licensePath, StandardCharsets.UTF_8);
+        try (var input = Files.newInputStream(licensePath, LinkOption.NOFOLLOW_LINKS)) {
+            return input.readAllBytes();
+        }
     }
 
-    private byte[] revision(String content) {
-        if (content == null) return null;
+    private String decodeContent(byte[] bytes) throws IOException {
+        return bytes == null ? null : StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+    }
+
+    private byte[] revision(byte[] bytes) {
+        if (bytes == null) return null;
         try {
-            return MessageDigest.getInstance("SHA-256").digest(content.getBytes(StandardCharsets.UTF_8));
+            return MessageDigest.getInstance("SHA-256").digest(bytes);
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 unavailable", exception);
         }
     }
 
+    // Explicit login can replace an unreadable local session after successful server login.
+    // Capture only the exact byte revision, never trust its entitlement claims.
+    public static final class LoginRevision {
+        private final byte[] revision;
+        private LoginRevision(byte[] revision) { this.revision = revision; }
+    }
+
+    public LoginRevision beginLogin() throws IOException {
+        if (!protection.available()) {
+            throw new IOException("Bu platformda güvenli lisans kaydı desteklenmiyor");
+        }
+        return new LoginRevision(revision(readBytes()));
+    }
+
+    public void completeLogin(LoginRevision expected, LicenseState replacement) throws IOException {
+        java.util.Objects.requireNonNull(expected, "expected");
+        if (!replacement.hasToken()) throw new IOException("Lisans girişinde token alınamadı");
+        compareRevisionAndSave(expected.revision, replacement);
+    }
+
     public void compareAndSave(Snapshot expected, LicenseState replacement) throws IOException {
         java.util.Objects.requireNonNull(expected, "expected");
+        compareRevisionAndSave(expected.revision, replacement);
+    }
+
+    private void compareRevisionAndSave(byte[] expected, LicenseState replacement) throws IOException {
         UserDataFileLockTool.runLocked(licensePath, () -> {
-            if (!Arrays.equals(expected.revision, revision(readContent()))) {
+            if (!Arrays.equals(expected, revision(readBytes()))) {
                 throw new IOException("Lisans oturumu degisti. Islemi yeniden deneyin.");
             }
             saveLocked(replacement);

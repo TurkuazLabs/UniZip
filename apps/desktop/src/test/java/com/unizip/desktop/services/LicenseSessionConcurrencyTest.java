@@ -20,6 +20,8 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.nio.file.Files;
+import java.util.concurrent.atomic.AtomicReference;
 import java.time.Instant;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.Test;
@@ -71,6 +73,102 @@ final class LicenseSessionConcurrencyTest {
         assertThrows(IOException.class, () -> first.compareAndSave(old,
                 LicenseState.community(state.apiBaseUrl(), "device", "name")));
         assertEquals("old-token", second.load("device", "name").accessToken());
+    }
+
+    @Test
+    void successfulLoginRepairsUnreadableRecordWithoutTrustingItsClaims() throws Exception {
+        LicenseRepository repo = LicenseRepositoryFixture.create(temp);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/login", exchange -> reply(exchange, 200,
+                "{\"success\":true,\"edition\":\"pro\",\"license_status\":\"active\",\"token\":\"recovered-token\"}"));
+        server.start();
+        try {
+            String endpoint = "http://127.0.0.1:" + server.getAddress().getPort();
+            for (byte[] unreadable : new byte[][]{
+                    {(byte) 0xc3, (byte) 0x28},
+                    "license:\n  credential_format: \"dpapi-v1\"\n  protected_state: \"invalid!\"\n".getBytes(StandardCharsets.UTF_8)}) {
+                Files.write(repo.licensePath(), unreadable);
+                assertFalse(service(repo).currentState().hasToken());
+                assertArrayEquals(unreadable, Files.readAllBytes(repo.licensePath()));
+                LicenseState recovered = service(repo).login(endpoint, "fixture@example.invalid", "fixture".toCharArray());
+                assertEquals("recovered-token", recovered.accessToken());
+                assertEquals("recovered-token", service(LicenseRepositoryFixture.create(temp)).currentState().accessToken());
+                assertFalse(Files.readString(repo.licensePath()).contains("recovered-token"));
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void rejectedLoginOrMissingTokenLeavesUnreadableBytesUnchanged() throws Exception {
+        LicenseRepository repo = LicenseRepositoryFixture.create(temp);
+        byte[] unreadable = {(byte) 0xc3, (byte) 0x28};
+        Files.write(repo.licensePath(), unreadable);
+        AtomicReference<String> response = new AtomicReference<>("{\"success\":false}");
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/login", exchange -> reply(exchange, 200, response.get()));
+        server.start();
+        try {
+            String endpoint = "http://127.0.0.1:" + server.getAddress().getPort();
+            LicenseService service = service(repo);
+            assertThrows(IllegalStateException.class,
+                    () -> service.login(endpoint, "fixture@example.invalid", "fixture".toCharArray()));
+            assertArrayEquals(unreadable, Files.readAllBytes(repo.licensePath()));
+            response.set("{\"success\":true,\"edition\":\"pro\"}");
+            assertThrows(IllegalStateException.class,
+                    () -> service.login(endpoint, "fixture@example.invalid", "fixture".toCharArray()));
+            assertArrayEquals(unreadable, Files.readAllBytes(repo.licensePath()));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void delayedRecoveryLoginCannotOverwriteNewLocalSession() throws Exception {
+        LicenseRepository repo = LicenseRepositoryFixture.create(temp);
+        Files.write(repo.licensePath(), new byte[]{(byte) 0xc3, (byte) 0x28});
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try (ExecutorService workers = Executors.newCachedThreadPool();
+             ExecutorService client = Executors.newSingleThreadExecutor()) {
+            server.setExecutor(workers);
+            server.createContext("/login", exchange -> {
+                entered.countDown();
+                try {
+                    if (!release.await(15, TimeUnit.SECONDS)) throw new IOException("Test gate timeout");
+                    reply(exchange, 200, "{\"success\":true,\"token\":\"stale-token\",\"edition\":\"pro\"}");
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    exchange.close();
+                }
+            });
+            server.start();
+            try {
+                String endpoint = "http://127.0.0.1:" + server.getAddress().getPort();
+                Future<LicenseState> pending = client.submit(() ->
+                        service(repo).login(endpoint, "fixture@example.invalid", "fixture".toCharArray()));
+                assertTrue(entered.await(10, TimeUnit.SECONDS));
+                LicenseRepositoryFixture.create(temp).save(active(endpoint, "newer-token"));
+                release.countDown();
+                ExecutionException failure = assertThrows(ExecutionException.class,
+                        () -> pending.get(10, TimeUnit.SECONDS));
+                assertInstanceOf(IOException.class, failure.getCause());
+                assertEquals("newer-token", service(repo).currentState().accessToken());
+            } finally {
+                release.countDown();
+                server.stop(0);
+            }
+        }
+    }
+
+    @Test
+    void nonRegularLicensePathCannotStartRecoveryLogin() throws Exception {
+        LicenseRepository repo = LicenseRepositoryFixture.create(temp);
+        Files.createDirectory(repo.licensePath());
+        assertThrows(IOException.class, repo::beginLogin);
+        assertTrue(Files.isDirectory(repo.licensePath()));
     }
 
     private void race(int status, boolean startup, boolean logout) throws Exception {
