@@ -3,7 +3,7 @@
 // 📌 Amac: Turkuaz Entitlement API JSON endpointlerini saglamak
 // 📌 Modul - FileType
 // Version: 0.2.1
-// Aciklama: UniZip lisans girisi, scoped token islemleri ve oyun hak teslim endpointleri
+// Aciklama: UniZip lisans girisi, siparis durum politikasi ve scoped token islemleri
 // Bagimli Oldugu Katman: Controller
 class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
     private const DEFAULT_PROJECT_CODE = 'UNIZIP';
@@ -70,7 +70,8 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
             try {
                 $token = $this->token();
                 $refresh_token = $this->token();
-                $activation = $this->model_extension_module_turkuaz_entitlement_api->activateDevice($entitlement, $device_id, $device_name, $token);
+                $activation = $this->model_extension_module_turkuaz_entitlement_api->activateDevice($entitlement, $device_id, $device_name, $token,
+                    $this->config->get('module_turkuaz_entitlement_api_order_status_ids'));
             } catch (\Exception $exception) {
                 return $this->json(array('success' => false, 'code' => 'activation_failed', 'message' => 'Device activation unavailable.'));
             }
@@ -107,7 +108,8 @@ class ControllerExtensionModuleTurkuazEntitlementApi extends Controller {
 
         try {
             $device = $this->model_extension_module_turkuaz_entitlement_api->validateToken($token, $device_id,
-                $project_code, (int)$this->config->get('config_store_id'));
+                $project_code, (int)$this->config->get('config_store_id'),
+                $this->config->get('module_turkuaz_entitlement_api_order_status_ids'));
         } catch (\Exception $exception) {
             return $this->json(array('success' => false, 'code' => 'validation_failed', 'message' => 'Entitlement validation unavailable.'));
         }

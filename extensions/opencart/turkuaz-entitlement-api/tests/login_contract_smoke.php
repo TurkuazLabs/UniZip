@@ -3,7 +3,7 @@
 // 📌 Amac: OpenCart 3.x controller customer service ve entitlement gate contract smoke testi
 // 📌 Modul - PHP
 // Version: 0.2.1
-// Aciklama: Customer API, activation ve token scope SQL fixture
+// Aciklama: Customer API, activation, token scope ve siparis policy fixture
 // Bagimli Oldugu Katman: Controller | Service | Repo/Model | Tool
 
 class Controller {}
@@ -62,7 +62,8 @@ class EntitlementModelStub {
         return 0;
     }
 
-    public function activateDevice($entitlement, $device, $device_name, $token) {
+    public function activateDevice($entitlement, $device, $device_name, $token, $statuses) {
+        if ($statuses !== '5') throw new RuntimeException('order policy not forwarded');
         if ($this->activationCode !== '') return array('success' => false, 'code' => $this->activationCode);
         $this->activated = true;
         return array('success' => true, 'entitlement' => $entitlement);
@@ -148,6 +149,7 @@ require_once dirname(__DIR__) . '/upload/catalog/model/extension/module/turkuaz_
 class ActivationDbStub {
     public $locked = false;
     public $active = true;
+    public $eligibleOrder = true;
     public $device = false;
     public $count = 0;
     public $writes = 0;
@@ -155,12 +157,19 @@ class ActivationDbStub {
     public function escape($s) { return addslashes($s); }
     public function getLastId() { return 99; }
     public function query($sql) {
-        if (strpos($sql, 'LOCK TABLES ') === 0) { $this->locked = true; return; }
+        if (strpos($sql, 'LOCK TABLES ') === 0) {
+            assertOrderLocks($sql);
+            $this->locked = true; return;
+        }
         if ($sql === 'UNLOCK TABLES') { $this->locked = false; return; }
         if (!$this->locked) throw new RuntimeException('query outside lock');
         if (strpos($sql, 'SELECT * FROM `fixture_turkuaz_entitlement`') === 0) {
             return $this->result($this->active ? array('entitlement_id' => 42, 'device_limit' => 1,
-                'customer_id' => 7, 'project_code' => 'UNIZIP') : false);
+                'customer_id' => 7, 'project_code' => 'UNIZIP', 'store_id' => 7, 'order_id' => 30, 'product_id' => 12) : false);
+        }
+        if (strpos($sql, 'SELECT o.order_id') === 0) {
+            assertOrderScope($sql);
+            return $this->result($this->eligibleOrder ? array('order_id' => 30) : false);
         }
         if (strpos($sql, 'SELECT * FROM `fixture_turkuaz_entitlement_device`') === 0) return $this->result($this->device);
         if (strpos($sql, 'SELECT COUNT(*)') === 0) return $this->result(array('total' => $this->count));
@@ -185,7 +194,7 @@ foreach (array(
     $db = new ActivationDbStub();
     list($db->active, $db->device, $db->count, $expected) = $case;
     $model->db = $db;
-    $result = $model->activateDevice(array('entitlement_id' => 42), 'fixture-device', 'fixture-name', 'fixture-token');
+    $result = $model->activateDevice(array('entitlement_id' => 42), 'fixture-device', 'fixture-name', 'fixture-token', '5');
     if ($db->locked || $result['success'] !== ($expected === 'ok')
         || $db->writes !== ($expected === 'ok' ? 1 : 0)
         || ($expected !== 'ok' && $result['code'] !== $expected)) {
@@ -197,7 +206,7 @@ $db = new ActivationDbStub();
 $db->failWrite = true;
 $model->db = $db;
 try {
-    $model->activateDevice(array('entitlement_id' => 42), 'fixture-device', 'fixture-name', 'fixture-token');
+    $model->activateDevice(array('entitlement_id' => 42), 'fixture-device', 'fixture-name', 'fixture-token', '5');
     throw new LogicException('expected write failure');
 } catch (RuntimeException $failure) {
     if ($failure->getMessage() !== 'fixture write failure' || $db->locked) throw $failure;
@@ -208,6 +217,7 @@ echo "OpenCart activation SQL contract smoke PASS\n";
 class TokenDbStub {
     public $locked = false;
     public $rows = 1;
+    public $eligibleOrder = true;
     public $touches = 0;
     public $failTouch = false;
     public $logoutSql = '';
@@ -216,6 +226,7 @@ class TokenDbStub {
         if (strpos($sql, 'LOCK TABLES ') === 0) {
             if (strpos($sql, ' AS d WRITE') === false || strpos($sql, ' AS e READ') === false)
                 throw new RuntimeException('incorrect alias lock');
+            assertOrderLocks($sql);
             $this->locked = true;
             return;
         }
@@ -223,7 +234,13 @@ class TokenDbStub {
         if (strpos($sql, 'SELECT d.*') === 0) {
             if (!$this->locked) throw new RuntimeException('unlocked validation');
             $this->assertScope($sql);
-            return (object) array('num_rows' => $this->rows, 'row' => array('entitlement_device_id' => 9));
+            return (object) array('num_rows' => $this->rows, 'row' => array('entitlement_device_id' => 9, 'customer_id' => 7,
+                'store_id' => 7, 'order_id' => 30, 'product_id' => 12));
+        }
+        if (strpos($sql, 'SELECT o.order_id') === 0) {
+            if (!$this->locked) throw new RuntimeException('unlocked order check');
+            assertOrderScope($sql);
+            return (object) array('num_rows' => $this->eligibleOrder ? 1 : 0);
         }
         if (strpos($sql, 'SET last_seen_at') !== false) {
             if (!$this->locked || strpos($sql, hash('sha256', 'fixture-token')) === false)
@@ -252,7 +269,7 @@ foreach (array(0, 1, 2) as $rows) {
     $db = new TokenDbStub();
     $db->rows = $rows;
     $model->db = $db;
-    $result = $model->validateToken('fixture-token', 'fixture-device', 'UNIZIP', 7);
+    $result = $model->validateToken('fixture-token', 'fixture-device', 'UNIZIP', 7, '5');
     if (($result !== false) !== ($rows === 1) || $db->locked || $db->touches !== ($rows === 1 ? 1 : 0))
         throw new RuntimeException('token validation contract failed');
     $model->deactivateToken('fixture-token', 'fixture-device', 'UNIZIP', 7);
@@ -263,9 +280,44 @@ $db = new TokenDbStub();
 $db->failTouch = true;
 $model->db = $db;
 try {
-    $model->validateToken('fixture-token', 'fixture-device', 'UNIZIP', 7);
+    $model->validateToken('fixture-token', 'fixture-device', 'UNIZIP', 7, '5');
     throw new LogicException('expected touch failure');
 } catch (RuntimeException $failure) {
     if ($failure->getMessage() !== 'fixture touch failure' || $db->locked) throw $failure;
 }
 echo "OpenCart token scope SQL contract smoke PASS\n";
+
+function assertOrderLocks($sql) {
+    foreach (array('`fixture_order` AS o READ', '`fixture_order_product` AS op READ') as $required) {
+        if (strpos($sql, $required) === false) throw new RuntimeException('missing order lock');
+    }
+}
+
+function assertOrderScope($sql) {
+    foreach (array("o.order_id = '30'", "o.customer_id = '7'", "o.store_id = '7'",
+        "op.product_id = '12'", 'op.quantity > 0', 'o.order_status_id IN (5)') as $required) {
+        if (strpos($sql, $required) === false) throw new RuntimeException('missing order scope');
+    }
+}
+
+$model = new ModelExtensionModuleTurkuazEntitlementApi();
+$db = new ActivationDbStub();
+$db->eligibleOrder = false;
+$model->db = $db;
+$result = $model->activateDevice(array('entitlement_id' => 42), 'fixture-device', 'fixture-name', 'fixture-token', '5');
+if ($result['success'] || $result['code'] !== 'entitlement_inactive' || $db->writes || $db->locked)
+    throw new RuntimeException('ineligible order activated');
+$result = $model->activateDevice(array('entitlement_id' => 42), 'fixture-device', 'fixture-name', 'fixture-token', '');
+if ($result['success'] || $db->writes || $db->locked) throw new RuntimeException('empty order policy accepted');
+
+$db = new TokenDbStub();
+$db->eligibleOrder = false;
+$model->db = $db;
+if ($model->validateToken('fixture-token', 'fixture-device', 'UNIZIP', 7, '5') !== false || $db->touches || $db->locked)
+    throw new RuntimeException('ineligible order validated');
+if ($model->validateToken('fixture-token', 'fixture-device', 'UNIZIP', 7, '') !== false || $db->touches || $db->locked)
+    throw new RuntimeException('empty validation policy accepted');
+// Logout must remain available after order revocation.
+$model->deactivateToken('fixture-token', 'fixture-device', 'UNIZIP', 7);
+if ($db->logoutSql === '') throw new RuntimeException('revoked order logout blocked');
+echo "OpenCart order eligibility SQL contract smoke PASS\n";
