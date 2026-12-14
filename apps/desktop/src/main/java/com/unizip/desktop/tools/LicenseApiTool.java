@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/tools/Licens
 Amac: Lisans API istek ve cevaplarini yonetmek
 Modul - Java
 Version: 0.3.1
-Aciklama: HTTP yetki reddi ile gecici baglanti hatasini ayirir
+Aciklama: HTTPS endpoint, redirect ve TLS hata siniri; HTTP yetki reddi ayrimi
 Bagimli Oldugu Katman: Tool | Repo/Model
 */
 package com.unizip.desktop.tools;
@@ -11,6 +11,8 @@ package com.unizip.desktop.tools;
 import com.unizip.desktop.models.LicenseApiResponse;
 import com.unizip.desktop.models.LicenseEdition;
 import com.unizip.desktop.models.LicenseStatus;
+import com.unizip.desktop.models.LicenseState;
+import javax.net.ssl.SSLException;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -25,11 +27,20 @@ import java.util.regex.Pattern;
 public final class LicenseApiTool {
     private static final String PROJECT_CODE = "UNIZIP";
 
+    private static final String OPENCART_ROUTE = "route=extension/module/turkuaz_entitlement_api";
     private final HttpClient httpClient;
+    private final boolean allowFixtureHttp;
 
     public LicenseApiTool() {
+        this(false);
+    }
+
+    // Package-private fixture seam; production construction never enables plaintext HTTP.
+    LicenseApiTool(boolean allowFixtureHttp) {
+        this.allowFixtureHttp = allowFixtureHttp;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(12))
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
     }
 
@@ -73,7 +84,7 @@ public final class LicenseApiTool {
 
     private LicenseApiResponse post(String apiBaseUrl, String action, String jsonPayload, String accessToken) throws Exception {
         HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
-                .uri(URI.create(actionUrl(apiBaseUrl, action)))
+                .uri(actionUri(apiBaseUrl, action))
                 .timeout(Duration.ofSeconds(30))
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
@@ -84,6 +95,9 @@ public final class LicenseApiTool {
         HttpResponse<String> response;
         try {
             response = httpClient.send(requestBuilder.build(), HttpResponse.BodyHandlers.ofString());
+        } catch (SSLException exception) {
+            // Certificate/TLS failures are not ordinary offline grace events.
+            throw new IllegalStateException("Lisans sunucusu TLS dogrulamasi basarisiz", exception);
         } catch (java.io.IOException exception) {
             throw new LicenseApiConnectionException("Lisans sunucusuna baglanilamadi", exception);
         } catch (InterruptedException exception) {
@@ -111,20 +125,48 @@ public final class LicenseApiTool {
         return parseResponse(body);
     }
 
-    private String actionUrl(String apiBaseUrl, String action) {
+    public String validateBaseUrl(String apiBaseUrl) {
         String base = apiBaseUrl == null || apiBaseUrl.isBlank()
-                ? "https://unizip.turkuaz.com/index.php?route=extension/module/turkuaz_entitlement_api"
-                : apiBaseUrl.trim();
-        if (base.contains("route=extension/module/turkuaz_entitlement_api")) {
-            if (base.endsWith("/login") || base.endsWith("/validate") || base.endsWith("/logout")) {
-                return base.replaceAll("/(login|validate|logout)$", "/" + action);
-            }
-            return base + "/" + action;
+                ? LicenseState.DEFAULT_API_BASE_URL : apiBaseUrl.trim();
+        URI uri;
+        try {
+            uri = URI.create(base);
+        } catch (IllegalArgumentException exception) {
+            throw invalidEndpoint();
         }
-        if (!base.endsWith("/")) {
-            base += "/";
+        boolean secure = "https".equalsIgnoreCase(uri.getScheme());
+        boolean fixture = allowFixtureHttp && "http".equalsIgnoreCase(uri.getScheme())
+                && "127.0.0.1".equals(uri.getHost());
+        if ((!secure && !fixture) || uri.getHost() == null || uri.getRawUserInfo() != null
+                || uri.getRawFragment() != null || uri.getPort() > 65535 || uri.getPort() == 0) {
+            throw invalidEndpoint();
         }
-        return base + action;
+        String query = uri.getRawQuery();
+        if (query != null && !query.equals(OPENCART_ROUTE)
+                && !query.equals(OPENCART_ROUTE + "/login")
+                && !query.equals(OPENCART_ROUTE + "/validate")
+                && !query.equals(OPENCART_ROUTE + "/logout")) {
+            throw invalidEndpoint();
+        }
+        return base;
+    }
+
+    private IllegalArgumentException invalidEndpoint() {
+        // Never echo a rejected URL, which may itself contain credentials.
+        return new IllegalArgumentException("Gecerli HTTPS lisans API adresi gerekli");
+    }
+
+    URI actionUri(String apiBaseUrl, String action) {
+        if (!"login".equals(action) && !"validate".equals(action) && !"logout".equals(action)) {
+            throw new IllegalArgumentException("Gecersiz lisans API islemi");
+        }
+        String base = validateBaseUrl(apiBaseUrl);
+        URI uri = URI.create(base);
+        if (uri.getRawQuery() != null) {
+            String prefix = base.substring(0, base.indexOf('?') + 1);
+            return URI.create(prefix + OPENCART_ROUTE + "/" + action);
+        }
+        return URI.create(base + (base.endsWith("/") ? "" : "/") + action);
     }
 
     private LicenseApiResponse parseResponse(String json) {

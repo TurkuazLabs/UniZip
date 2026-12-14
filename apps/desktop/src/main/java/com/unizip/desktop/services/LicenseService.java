@@ -49,25 +49,27 @@ public final class LicenseService {
         if (apiBaseUrl == null || apiBaseUrl.isBlank()) {
             throw new IllegalArgumentException("Lisans API adresi bos olamaz");
         }
+        String validatedBaseUrl = licenseApiTool.validateBaseUrl(apiBaseUrl);
         LicenseRepository.Snapshot expected = snapshot();
         LicenseState state = expected.state();
-        if (state.apiBaseUrl().equals(apiBaseUrl.trim())) return state;
+        if (state.apiBaseUrl().equals(validatedBaseUrl)) return state;
         // Credentials issued for one endpoint must never be forwarded to another.
-        return commit(expected, LicenseState.community(apiBaseUrl.trim(),
+        return commit(expected, LicenseState.community(validatedBaseUrl,
                 deviceFingerprintTool.deviceId(), deviceFingerprintTool.deviceName()));
     }
 
     public LicenseState login(String apiBaseUrl, String email, char[] password) throws Exception {
         validateLoginInput(apiBaseUrl, email, password);
+        String validatedBaseUrl = licenseApiTool.validateBaseUrl(apiBaseUrl);
         LicenseRepository.Snapshot expected = snapshot();
         String deviceId = deviceFingerprintTool.deviceId();
         String deviceName = deviceFingerprintTool.deviceName();
-        LicenseApiResponse response = licenseApiTool.login(apiBaseUrl, email.trim(), new String(password), deviceId, deviceName, AppVersion.CURRENT);
+        LicenseApiResponse response = licenseApiTool.login(validatedBaseUrl, email.trim(), new String(password), deviceId, deviceName, AppVersion.CURRENT);
         if (!response.success()) {
             throw new IllegalStateException(response.message().isBlank() ? "Lisans girisi basarisiz" : response.message());
         }
         return commit(expected, new LicenseState(
-                apiBaseUrl,
+                validatedBaseUrl,
                 response.customerEmail().isBlank() ? email.trim() : response.customerEmail(),
                 response.accessToken(),
                 response.refreshToken(),

@@ -14,7 +14,7 @@ import com.unizip.desktop.models.LicenseState;
 import com.unizip.desktop.models.LicenseStatus;
 import com.unizip.desktop.repositories.LicenseRepository;
 import com.unizip.desktop.tools.DeviceFingerprintTool;
-import com.unizip.desktop.tools.LicenseApiTool;
+import com.unizip.desktop.tools.LicenseApiFixture;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -49,6 +49,8 @@ final class LicenseSessionConcurrencyTest {
         repo.save(active("https://old.example.invalid", "old-token"));
         LicenseService service = service(repo);
         assertTrue(service.saveApiBaseUrl("https://old.example.invalid").hasToken());
+        assertThrows(IllegalArgumentException.class, () -> service.saveApiBaseUrl("http://example.invalid"));
+        assertEquals("old-token", service.currentState().accessToken());
         LicenseState changed = service.saveApiBaseUrl("https://new.example.invalid");
         assertFalse(changed.hasToken());
         assertEquals("", changed.refreshToken());
@@ -122,7 +124,7 @@ final class LicenseSessionConcurrencyTest {
     }
 
     private static LicenseService service(LicenseRepository repo) {
-        return new LicenseService(repo, new LicenseApiTool(), new DeviceFingerprintTool());
+        return new LicenseService(repo, LicenseApiFixture.loopbackOnly(), new DeviceFingerprintTool());
     }
 
     private static LicenseState active(String endpoint, String token) {
