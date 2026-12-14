@@ -39,6 +39,7 @@ import com.unizip.desktop.tools.JavaZipTool;
 import com.unizip.desktop.tools.SafeExtractTool;
 import com.unizip.desktop.tools.SimpleYamlTool;
 import com.unizip.desktop.tools.UserDirectoryTool;
+import com.unizip.desktop.tools.UserDataDirectoryTool;
 import com.unizip.desktop.tools.UpdateApiTool;
 import com.unizip.desktop.tools.VersionTool;
 import com.unizip.desktop.tools.WindowsRegistryTool;
@@ -88,7 +89,20 @@ public final class MainApp {
             String[] args,
             DesktopRuntimeServices runtimeServices) {
         SimpleYamlTool yamlTool = new SimpleYamlTool();
-        SettingsRepository settingsRepository = new SettingsRepository();
+        Path userDataDirectory;
+        try {
+            userDataDirectory = UserDataDirectoryTool.fromSystem();
+        } catch (IllegalArgumentException exception) {
+            String message = "Kullanıcı veri dizini ayarı geçersiz. Mutlak bir dizin yolu belirtin.";
+            if (args.length > 0 && "--batch".equalsIgnoreCase(args[0])) {
+                System.err.println(message);
+                System.exit(3);
+            } else {
+                JOptionPane.showMessageDialog(null, message, "UniZip", JOptionPane.ERROR_MESSAGE);
+            }
+            return;
+        }
+        SettingsRepository settingsRepository = new SettingsRepository(userDataDirectory);
         ThemeService themeService = new ThemeService(yamlTool, settingsRepository);
         FlatLafTool flatLafTool = new FlatLafTool();
         flatLafTool.install(themeService.activeThemeMode());
@@ -96,15 +110,15 @@ public final class MainApp {
         FileAssociationService fileAssociationService = new FileAssociationService(
                 new WindowsRegistryTool(), runtimeServices.windowsAssociationIdentity());
         SettingsService settingsService = new SettingsService(settingsRepository, themeService, languageService, fileAssociationService);
-        LogService logService = new LogService(new HistoryRepository());
-        RecentArchiveService recentArchiveService = new RecentArchiveService(new RecentArchiveRepository());
-        LicenseService licenseService = new LicenseService(new LicenseRepository(), new LicenseApiTool(), new DeviceFingerprintTool());
+        LogService logService = new LogService(new HistoryRepository(userDataDirectory));
+        RecentArchiveService recentArchiveService = new RecentArchiveService(new RecentArchiveRepository(userDataDirectory));
+        LicenseService licenseService = new LicenseService(new LicenseRepository(userDataDirectory), new LicenseApiTool(), new DeviceFingerprintTool());
         LicenseGuardService licenseGuardService = new LicenseGuardService(licenseService);
         FeatureGateService featureGateService = new FeatureGateService(licenseService);
         ChecksumTool checksumTool = new ChecksumTool();
         UpdateService updateService = new UpdateService(
                 new UpdateConfigRepository(yamlTool),
-                new UpdateRepository(),
+                new UpdateRepository(userDataDirectory),
                 new UpdateApiTool(yamlTool),
                 new VersionTool(),
                 checksumTool,

@@ -1,11 +1,10 @@
 /*
-# 📄 Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/repositories/HistoryRepository.java
-# 📌 Amac: Log ve islem gecmisi kayitlarini yerel dosyada saklamak
-# 📌 Modul - FileType
-# Version: 0.1.57
-# Aciklama: basit dosya tabanli history repo
-
-Bagimli Oldugu Katman: Repo/Model
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/repositories/HistoryRepository.java
+Amac: HistoryRepository kullanici durumunu saklamak
+Modul - Java
+Version: 0.3.1
+Aciklama: Explicit ortak userdata dizini; eski constructor uyumlu
+Bagimli Oldugu Katman: Repo/Model | Config
 */
 package com.unizip.desktop.repositories;
 
@@ -21,7 +20,12 @@ public final class HistoryRepository {
     private final Path historyFile;
 
     public HistoryRepository() {
-        this.historyFile = Path.of("userdata", "history.log");
+        this(Path.of("userdata"));
+    }
+
+    public HistoryRepository(Path userDataDirectory) {
+        this.historyFile = java.util.Objects.requireNonNull(userDataDirectory, "userDataDirectory")
+                .resolve("history.log");
     }
 
     public void append(String line) {

@@ -1,10 +1,9 @@
 /*
-# 📄 Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/repositories/RecentArchiveRepository.java
-# 📌 Amac: Son acilan ZIP dosyalarini userdata/recent-archives.yml icinde saklamak
-# 📌 Modul - FileType
-# Version: 0.1.57
-# Aciklama: recent archive listesini okur, yazar, tekillestirir ve limitler
-
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/repositories/RecentArchiveRepository.java
+Amac: RecentArchiveRepository kullanici durumunu saklamak
+Modul - Java
+Version: 0.3.1
+Aciklama: Explicit ortak userdata dizini; eski constructor uyumlu
 Bagimli Oldugu Katman: Repo/Model | Config
 */
 package com.unizip.desktop.repositories;
@@ -23,7 +22,12 @@ public final class RecentArchiveRepository {
     private final Path recentPath;
 
     public RecentArchiveRepository() {
-        this.recentPath = Path.of("userdata", "recent-archives.yml");
+        this(Path.of("userdata"));
+    }
+
+    public RecentArchiveRepository(Path userDataDirectory) {
+        this.recentPath = java.util.Objects.requireNonNull(userDataDirectory, "userDataDirectory")
+                .resolve("recent-archives.yml");
     }
 
     public Path recentPath() {

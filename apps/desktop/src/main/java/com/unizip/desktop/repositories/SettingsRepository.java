@@ -1,10 +1,9 @@
 /*
-# 📄 Dosya Yolu: apps/desktop/src/main/java/com/unizip/desktop/repositories/SettingsRepository.java
-# 📌 Amac: Kullanici ayarlarini dosya sisteminde saklamak
-# 📌 Modul - FileType
-# Version: 0.1.57
-# Aciklama: tema, dil, editorler, klasor davranisi, sistem secenekleri ve UniZip ayar tercihlerini userdata/settings.yml icinde okur ve yazar
-
+Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/repositories/SettingsRepository.java
+Amac: SettingsRepository kullanici durumunu saklamak
+Modul - Java
+Version: 0.3.1
+Aciklama: Explicit ortak userdata dizini; eski constructor uyumlu
 Bagimli Oldugu Katman: Repo/Model | Config
 */
 package com.unizip.desktop.repositories;
@@ -41,7 +40,12 @@ public final class SettingsRepository {
     private final Path settingsPath;
 
     public SettingsRepository() {
-        this.settingsPath = Path.of("userdata", "settings.yml");
+        this(Path.of("userdata"));
+    }
+
+    public SettingsRepository(Path userDataDirectory) {
+        this.settingsPath = java.util.Objects.requireNonNull(userDataDirectory, "userDataDirectory")
+                .resolve("settings.yml");
     }
 
     public Path settingsPath() {

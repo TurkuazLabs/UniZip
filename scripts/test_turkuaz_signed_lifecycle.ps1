@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/test_turkuaz_signed_lifecycle.ps1
 # Amac: Izole CMS imzali iki sentetik UniZip paketinin yasam dongusunu dogrulamak
 # Modul - PowerShell Tool
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: Gercek CLI, test-only key, wrong pin, update, repair, rollback, uninstall
 # Bagimli Oldugu Katman: Tool | Config
 
@@ -157,6 +157,7 @@ packages:
     [void](Invoke-BundleOperation -Bundle $first -Operation install)
     $original = Get-VerifiedDeployment -Version $oldVersion
     $checks.install_verified = $true
+    $applicationData = Join-Path $target 'userdata'
 
     # Persistent fixture is outside the immutable deployment root.
     $userFile = Join-Path $target 'userdata\personal-note.txt'
@@ -169,11 +170,57 @@ packages:
         }
     }
 
+    # Run real packaged launchers from their immutable directories while sharing
+    # only an explicitly configured, external application data directory.
+    function Invoke-PersistentLauncher {
+        param([string]$Directory, [string]$Label)
+        $input = Join-Path $work ("launcher-" + $Label + ".txt")
+        $output = [System.IO.Path]::ChangeExtension($input, '.zip')
+        $history = Join-Path $applicationData 'history.log'
+        $before = if (Test-Path -LiteralPath $history) {
+            (Get-Item -LiteralPath $history).Length
+        } else { 0 }
+        [System.IO.File]::WriteAllText($input, $Label, [System.Text.Encoding]::ASCII)
+        $start = [System.Diagnostics.ProcessStartInfo]::new()
+        $start.FileName = Join-Path $Directory $launcherName
+        $start.WorkingDirectory = $Directory
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.Environment['UNIZIP_USER_DATA_DIR'] = $applicationData
+        foreach ($argument in @('--batch', '--add-to-archive', $input)) {
+            $start.ArgumentList.Add($argument)
+        }
+        $process = [System.Diagnostics.Process]::Start($start)
+        try {
+            if (-not $process.WaitForExit(60000)) {
+                $process.Kill()
+                $process.WaitForExit()
+                throw 'Versioned launcher smoke timed out.'
+            }
+            if ($process.ExitCode -ne 0) {
+                throw "Versioned launcher failed ($($process.ExitCode))."
+            }
+        } finally {
+            $process.Dispose()
+        }
+        if (-not (Test-Path -LiteralPath $output -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $history -PathType Leaf) -or
+            (Get-Item -LiteralPath $history).Length -le $before -or
+            (Test-Path -LiteralPath (Join-Path $Directory 'userdata'))) {
+            throw 'Launcher did not preserve external userdata contract.'
+        }
+        Assert-UserFile
+    }
+    Invoke-PersistentLauncher -Directory $original -Label 'first'
+    [void](Get-VerifiedDeployment -Version $oldVersion)
+
     [void](Invoke-BundleOperation -Bundle $second -Operation update)
     $updated = Get-VerifiedDeployment -Version $newVersion
     if ($updated -eq $original) { throw 'Update did not activate a separate deployment.' }
     Assert-UserFile
     $checks.update_verified = $true
+    Invoke-PersistentLauncher -Directory $updated -Label 'updated'
+    [void](Get-VerifiedDeployment -Version $newVersion)
 
     [System.IO.File]::WriteAllText((Join-Path $updated $markerName), 'damaged', [System.Text.Encoding]::ASCII)
     [void](Invoke-Installer -Arguments @('verify', '--package-id', $id, '--target', $target,
@@ -184,12 +231,18 @@ packages:
     if ($repaired -eq $updated) { throw 'Repair did not activate a new verified deployment.' }
     Assert-UserFile
     $checks.repair_verified = $true
+    Invoke-PersistentLauncher -Directory $repaired -Label 'repaired'
+    [void](Get-VerifiedDeployment -Version $newVersion)
 
     [void](Invoke-BundleOperation -Bundle $second -Operation rollback)
     $rolledBack = Get-VerifiedDeployment -Version $oldVersion
     if ($rolledBack -ne $original) { throw 'Rollback did not restore original deployment.' }
     Assert-UserFile
     $checks.rollback_verified = $true
+    Invoke-PersistentLauncher -Directory $rolledBack -Label 'rollback'
+    [void](Get-VerifiedDeployment -Version $oldVersion)
+    $historyPath = Join-Path $applicationData 'history.log'
+    $historyHash = (Get-FileHash -LiteralPath $historyPath -Algorithm SHA256).Hash
 
     [void](Invoke-Installer -Arguments @('uninstall', '--package-id', $id, '--target', $target,
         '--data-root', $data, '--confirm-uninstall', 'YES'))
@@ -201,6 +254,10 @@ packages:
     Assert-UserFile
     $checks.uninstall_verified = $true
     $checks.external_userdata_preserved = $true
+    if ((Get-FileHash -LiteralPath $historyPath -Algorithm SHA256).Hash -cne $historyHash) {
+        throw 'Uninstall modified application history.'
+    }
+    $checks.persistent_launcher_userdata_verified = $true
 
     $record = [ordered]@{
         test_only = $true

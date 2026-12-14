@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/.github/workflows/turkuaz-installer-pilot.yml
 # Amac: UniZip 0.3.1 icin self-contained TurkuazInstaller Community pilot artifact'i uretmek
 # Modul - GitHub Actions YAML
-# Version: 0.1.11
+# Version: 0.1.12
 # Aciklama: Birlesik desktop pilotu, kurulu launcher smoke ve payload kaniti; portable release degismez
 # Bagimli Oldugu Katman: Tool | Config
 
@@ -118,7 +118,7 @@ jobs:
           }
           $requiredChecks = @('wrong_pin_rejected', 'install_verified', 'update_verified',
               'corruption_rejected', 'repair_verified', 'rollback_verified', 'uninstall_verified',
-              'external_userdata_preserved')
+              'external_userdata_preserved', 'persistent_launcher_userdata_verified')
           foreach ($check in $requiredChecks) {
             $property = $signedRecord.checks.PSObject.Properties[$check]
             if ($null -eq $property -or $property.Value -isnot [bool] -or -not $property.Value) {
