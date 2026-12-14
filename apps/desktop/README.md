@@ -134,3 +134,7 @@ Bootstrap bes repository icin ayni userdata kokunu bir kez cozer. `-Dunizip.user
 ### Explorer shared menu sahipligi (P0.11.3)
 
 Explicit install/repair alti HKCU menu root'una launcher open command tabanli `UniZipOwnerCommand` degerini yazar. Son explicit install menu sahibidir; eski launcher digerinin menu root'larini kaldiramaz. Kaldirma yalniz mevcut launcher ile ayni marker'i tasiyan root'lari siler; eksik/okunamayan/foreign marker ve isaretsiz legacy root korunur. Legacy menu icin explicit repair sonrasi remove gerekir. Status READY icin alti owner marker ve mevcut command kontrolleri gerekir. Bu cooperative ownership, registry ACL veya atomic compare-and-delete degildir; eszamanli dis registry yazari yarisi ve eski binary'nin korumasiz remove davranisi halen aciktir. UserChoice/varsayilan ZIP uygulamasi, ProgID, MSI UUID ve launcher isimleri degismez. Windows testleri yalniz izole HKCU subtree kullanir.
+
+### Kalici userdata atomik yazim (P0.11.4)
+
+Settings, recent archives, legacy license ve update state dosyalari ayni dizinde benzersiz staging dosyasina UTF-8 yazilir, force edilir ve ATOMIC_MOVE + REPLACE_EXISTING ile yayinlanir. Atomik move desteklenmezse hata ile durur; truncate/copy fallback yoktur. Mevcut symlink veya normal olmayan hedef reddedilir. Bu degisiklik yaris halinde kayip guncellemeyi, parent junction/TOCTOU veya elektrik kesintisi sonrasi directory durability'yi garanti etmez. History append, process lock ve eski veri migration ayri kapilardir. Pro signed lease cache degismez.

@@ -8,6 +8,7 @@ Bagimli Oldugu Katman: Repo/Model | Config
 */
 package com.unizip.desktop.repositories;
 
+import com.unizip.desktop.tools.AtomicUserDataWriteTool;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -44,7 +45,7 @@ public final class UpdateRepository {
                 + "update:" + System.lineSeparator()
                 + "  last_checked_at: \"" + (checkedAt == null ? "" : checkedAt) + "\"" + System.lineSeparator()
                 + "  available_version: \"" + escape(availableVersion) + "\"" + System.lineSeparator();
-        Files.writeString(statePath, content, StandardCharsets.UTF_8);
+        AtomicUserDataWriteTool.writeUtf8(statePath, content);
     }
 
     private String escape(String value) {

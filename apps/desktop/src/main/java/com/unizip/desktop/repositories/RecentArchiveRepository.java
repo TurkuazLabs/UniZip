@@ -9,6 +9,7 @@ Bagimli Oldugu Katman: Repo/Model | Config
 package com.unizip.desktop.repositories;
 
 import java.io.IOException;
+import com.unizip.desktop.tools.AtomicUserDataWriteTool;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -98,7 +99,7 @@ public final class RecentArchiveRepository {
         for (Path archive : archives) {
             builder.append("  - \"").append(escapeYaml(archive.toAbsolutePath().normalize().toString())).append("\"").append(System.lineSeparator());
         }
-        Files.writeString(recentPath, builder.toString(), StandardCharsets.UTF_8);
+        AtomicUserDataWriteTool.writeUtf8(recentPath, builder.toString());
     }
 
     private String cleanValue(String value) {

@@ -13,6 +13,7 @@ import com.unizip.desktop.models.LicenseState;
 import com.unizip.desktop.models.LicenseStatus;
 
 import java.io.IOException;
+import com.unizip.desktop.tools.AtomicUserDataWriteTool;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -85,7 +86,7 @@ public final class LicenseRepository {
                 + "  expires_at: \"" + formatInstant(state.expiresAt()) + "\"" + System.lineSeparator()
                 + "  offline_grace_days: " + state.offlineGraceDays() + System.lineSeparator()
                 + "  message: \"" + escape(state.message()) + "\"" + System.lineSeparator();
-        Files.writeString(licensePath, content, StandardCharsets.UTF_8);
+        AtomicUserDataWriteTool.writeUtf8(licensePath, content);
     }
 
     public void clearButKeepEndpoint(String apiBaseUrl, String deviceId, String deviceName) throws IOException {

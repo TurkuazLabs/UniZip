@@ -9,6 +9,7 @@ Bagimli Oldugu Katman: Repo/Model | Config
 package com.unizip.desktop.repositories;
 
 import java.io.IOException;
+import com.unizip.desktop.tools.AtomicUserDataWriteTool;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -160,7 +161,7 @@ public final class SettingsRepository {
                 + "folders:" + System.lineSeparator()
                 + "  working_folder_mode: \"" + escapeYaml(safeWorkingFolderMode(workingFolderMode)) + "\"" + System.lineSeparator()
                 + "  working_folder_custom_path: \"" + escapeYaml(safeCommand(workingFolderCustomPath, DEFAULT_WORKING_FOLDER_CUSTOM_PATH)) + "\"" + System.lineSeparator();
-        Files.writeString(settingsPath, content, StandardCharsets.UTF_8);
+        AtomicUserDataWriteTool.writeUtf8(settingsPath, content);
     }
 
     public void saveActiveThemeId(String themeId) throws IOException { saveUiSettings(themeId, readActiveLanguageId().orElse(DEFAULT_LANGUAGE_ID)); }
