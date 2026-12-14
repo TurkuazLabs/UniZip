@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.Files;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.time.Instant;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.Test;
@@ -171,6 +172,83 @@ final class LicenseSessionConcurrencyTest {
         assertTrue(Files.isDirectory(repo.licensePath()));
     }
 
+    @Test
+    void readableForeignDeviceRecordCannotRestoreProOrSendStoredToken() throws Exception {
+        LicenseRepository repo = LicenseRepositoryFixture.create(temp);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            requests.incrementAndGet();
+            reply(exchange, 500, "{}");
+        });
+        server.start();
+        try {
+            String endpoint = "http://127.0.0.1:" + server.getAddress().getPort();
+            repo.save(foreignState(endpoint));
+            byte[] original = Files.readAllBytes(repo.licensePath());
+            LicenseService service = service(repo);
+            assertForeignSessionDenied(service.currentState());
+            assertFalse(service.isProActive());
+            assertFalse(service.isProUsable());
+            assertForeignSessionDenied(service.refreshAtStartup());
+            assertForeignSessionDenied(service.applyOfflineState("offline fixture"));
+            assertForeignSessionDenied(service.saveApiBaseUrl(endpoint));
+            assertThrows(IllegalStateException.class, service::validateOnline);
+            assertEquals(0, requests.get());
+            assertArrayEquals(original, Files.readAllBytes(repo.licensePath()));
+            assertFalse(service.logout().hasToken());
+            assertEquals(0, requests.get());
+            assertFalse(repo.load("fallback", "fallback").hasToken());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void explicitLoginReplacesForeignDeviceOnlyAfterSuccessfulResponse() throws Exception {
+        LicenseRepository repo = LicenseRepositoryFixture.create(temp);
+        AtomicReference<String> response = new AtomicReference<>("{\"success\":false}");
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/login", exchange -> {
+            requests.incrementAndGet();
+            reply(exchange, 200, response.get());
+        });
+        server.start();
+        try {
+            String endpoint = "http://127.0.0.1:" + server.getAddress().getPort();
+            repo.save(foreignState(endpoint));
+            byte[] original = Files.readAllBytes(repo.licensePath());
+            LicenseService service = service(repo);
+            assertThrows(IllegalStateException.class,
+                    () -> service.login(endpoint, "fixture@example.invalid", "fixture".toCharArray()));
+            assertArrayEquals(original, Files.readAllBytes(repo.licensePath()));
+            response.set("{\"success\":true,\"edition\":\"pro\",\"license_status\":\"active\",\"token\":\"local-token\",\"expires_at\":\"2099-01-01T00:00:00Z\",\"offline_grace_days\":7}");
+            LicenseState recovered = service.login(endpoint, "fixture@example.invalid", "fixture".toCharArray());
+            assertEquals(new DeviceFingerprintTool().deviceId(), recovered.deviceId());
+            assertEquals("local-token", recovered.accessToken());
+            assertEquals("local-token", service(repo).currentState().accessToken());
+            assertEquals(2, requests.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static LicenseState foreignState(String endpoint) {
+        return new LicenseState(endpoint, "foreign@example.invalid", "foreign-token", "foreign-refresh",
+                "foreign-device", "fixture", LicenseEdition.PRO, LicenseStatus.ACTIVE,
+                Instant.now(), null, 7, "");
+    }
+
+    private static void assertForeignSessionDenied(LicenseState state) {
+        assertEquals(LicenseEdition.COMMUNITY, state.edition());
+        assertEquals(LicenseStatus.INVALID, state.status());
+        assertFalse(state.hasToken());
+        assertTrue(state.refreshToken().isEmpty());
+        assertTrue(state.customerEmail().isEmpty());
+        assertEquals(new DeviceFingerprintTool().deviceId(), state.deviceId());
+    }
+
     private void race(int status, boolean startup, boolean logout) throws Exception {
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -228,7 +306,7 @@ final class LicenseSessionConcurrencyTest {
 
     private static LicenseState active(String endpoint, String token) {
         return new LicenseState(endpoint, "fixture@example.invalid", token, "fixture-refresh",
-                "fixture-device", "fixture-name", LicenseEdition.PRO, LicenseStatus.ACTIVE,
+                new DeviceFingerprintTool().deviceId(), "fixture-name", LicenseEdition.PRO, LicenseStatus.ACTIVE,
                 Instant.now(), null, 7, "");
     }
 

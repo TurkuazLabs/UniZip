@@ -3,7 +3,7 @@ Dosya Yolu: REPO_ROOT/apps/desktop/src/main/java/com/unizip/desktop/services/Lic
 Amac: Lisans oturumu ve runtime erisim kurallarini yonetmek
 Modul - Java
 Version: 0.3.1
-Aciklama: Network disinda CAS, explicit login recovery ve endpoint izolasyonu
+Aciklama: CAS, login recovery, endpoint ve legacy device izolasyonu
 Bagimli Oldugu Katman: Service
 */
 package com.unizip.desktop.services;
@@ -32,7 +32,21 @@ public final class LicenseService {
     }
 
     public LicenseState currentState() {
-        return licenseRepository.load(deviceFingerprintTool.deviceId(), deviceFingerprintTool.deviceName());
+        return localView(licenseRepository.load(deviceFingerprintTool.deviceId(), deviceFingerprintTool.deviceName()));
+    }
+
+    private boolean matchesLocalDevice(LicenseState state) {
+        return deviceFingerprintTool.deviceId().equals(state.deviceId());
+    }
+
+    private LicenseState localView(LicenseState state) {
+        // A readable DPAPI record is not proof that it belongs to the current device.
+        // Preserve the stored record for explicit recovery; do not expose its credentials.
+        if (matchesLocalDevice(state)) return state;
+        return LicenseState.community(state.apiBaseUrl(), deviceFingerprintTool.deviceId(),
+                deviceFingerprintTool.deviceName())
+                .withRuntimeStatus(LicenseStatus.INVALID,
+                        "Lisans farklı bir cihaz kimliğine ait. Yeniden giriş yapın.");
     }
 
     private LicenseRepository.Snapshot snapshot() throws java.io.IOException {
@@ -45,7 +59,7 @@ public final class LicenseService {
         LicenseRepository.Snapshot expected = snapshot();
         LicenseState state = expected.state();
         if (!state.hasToken()
-                || !deviceFingerprintTool.deviceId().equals(state.deviceId())
+                || !matchesLocalDevice(state)
                 || (state.status() != LicenseStatus.ACTIVE && state.status() != LicenseStatus.OFFLINE)) {
             throw new java.io.IOException("Etkin yerel lisans oturumu bulunamadi");
         }
@@ -55,7 +69,7 @@ public final class LicenseService {
 
     boolean isPaidSessionCurrent(LicenseRepository.Snapshot expected) throws java.io.IOException {
         return licenseRepository.isCurrent(expected)
-                && deviceFingerprintTool.deviceId().equals(expected.state().deviceId());
+                && matchesLocalDevice(expected.state());
     }
 
     private LicenseState commit(LicenseRepository.Snapshot expected, LicenseState replacement)
@@ -71,7 +85,7 @@ public final class LicenseService {
         String validatedBaseUrl = licenseApiTool.validateBaseUrl(apiBaseUrl);
         LicenseRepository.Snapshot expected = snapshot();
         LicenseState state = expected.state();
-        if (state.apiBaseUrl().equals(validatedBaseUrl)) return state;
+        if (state.apiBaseUrl().equals(validatedBaseUrl)) return localView(state);
         // Credentials issued for one endpoint must never be forwarded to another.
         return commit(expected, LicenseState.community(validatedBaseUrl,
                 deviceFingerprintTool.deviceId(), deviceFingerprintTool.deviceName()));
@@ -104,6 +118,9 @@ public final class LicenseService {
                 response.offlineGraceDays(),
                 response.message()
         );
+        if (!matchesLocalDevice(replacement)) {
+            throw new IllegalStateException("Cihaz kimliği değişti. Yeniden giriş yapın.");
+        }
         licenseRepository.completeLogin(expected, replacement);
         return replacement;
     }
@@ -117,7 +134,13 @@ public final class LicenseService {
         if (!state.hasToken()) {
             throw new IllegalStateException("Kayitli lisans token bulunamadi");
         }
+        if (!matchesLocalDevice(state)) {
+            throw new IllegalStateException("Lisans farklı bir cihaz kimliğine ait. Yeniden giriş yapın.");
+        }
         LicenseApiResponse response = licenseApiTool.validate(state.apiBaseUrl(), state.accessToken(), state.deviceId(), AppVersion.CURRENT);
+        if (!matchesLocalDevice(state)) {
+            throw new IllegalStateException("Cihaz kimliği değişti. Yeniden giriş yapın.");
+        }
         if (!response.success()) {
             commit(expected, new LicenseState(
                     state.apiBaseUrl(),
@@ -158,7 +181,7 @@ public final class LicenseService {
         // when the remote logout eventually completes.
         commit(expected, LicenseState.community(state.apiBaseUrl(),
                 deviceFingerprintTool.deviceId(), deviceFingerprintTool.deviceName()));
-        if (state.hasToken()) {
+        if (state.hasToken() && matchesLocalDevice(state)) {
             try {
                 licenseApiTool.logout(state.apiBaseUrl(), state.accessToken(), state.deviceId());
             } catch (Exception ignored) {
@@ -171,7 +194,9 @@ public final class LicenseService {
     public LicenseState refreshAtStartup() {
         try {
             LicenseRepository.Snapshot expected = snapshot();
-            if (!expected.state().hasToken()) return expected.state();
+            if (!expected.state().hasToken() || !matchesLocalDevice(expected.state())) {
+                return localView(expected.state());
+            }
             try {
                 return validateOnline(expected);
             } catch (LicenseApiConnectionException exception) {
@@ -193,6 +218,7 @@ public final class LicenseService {
     private LicenseState applyOfflineState(LicenseRepository.Snapshot expected, String message)
             throws java.io.IOException {
         LicenseState state = expected.state();
+        if (!matchesLocalDevice(state)) return localView(state);
         LicenseStatus status = state.status() == LicenseStatus.INVALID
                 ? LicenseStatus.INVALID
                 : state.isOfflineGraceValid(Instant.now())
