@@ -12,18 +12,64 @@ package com.unizip.desktop.tools;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.UIManager;
+import javax.swing.plaf.ColorUIResource;
+import com.unizip.desktop.services.ThemeService;
 
 public final class FlatLafTool {
     private static final String FLAT_LIGHT_CLASS = "com.formdev.flatlaf.FlatLightLaf";
 
+    private final java.util.Set<String> paletteOverrideKeys = new java.util.HashSet<>();
+    private static final String FLAT_DARK_CLASS = "com.formdev.flatlaf.FlatDarkLaf";
+
     public boolean install(String themeMode) {
         try {
             configureDefaults();
-            UIManager.setLookAndFeel(FLAT_LIGHT_CLASS);
+            UIManager.setLookAndFeel("dark".equalsIgnoreCase(themeMode) ? FLAT_DARK_CLASS : FLAT_LIGHT_CLASS);
             return true;
         } catch (Exception exception) {
             return installSystemFallback();
         }
+    }
+
+    /** Uses the same materialized palette as custom views. */
+    public boolean install(ThemeService theme) {
+        // Remove previously set developer overrides; LAF defaults are then restored for legacy Turkuaz.
+        for (String key : paletteOverrideKeys) {
+            UIManager.put(key, null);
+        }
+        paletteOverrideKeys.clear();
+        boolean installed = install(theme.activeThemeMode());
+        if ("Turkuaz".equals(theme.activeThemeId())) {
+            return installed; // legacy Turkuaz exactly as before
+        }
+        for (String key : new String[]{"Panel", "RootPane", "OptionPane"}) {
+            setColor(key + ".background", theme.color("window.background"));
+        }
+        for (String key : new String[]{"Button", "TextField", "TextArea", "PasswordField", "FormattedTextField",
+                "ComboBox", "Spinner", "List", "Tree", "Table", "Menu", "MenuItem", "MenuBar", "PopupMenu",
+                "CheckBox", "RadioButton", "TabbedPane", "ToolTip"}) {
+            setColor(key + ".background", theme.color("panel.background"));
+            setColor(key + ".foreground", theme.color("text.primary"));
+        }
+        for (String key : new String[]{"Table", "List", "Tree", "TextField", "TextArea", "ComboBox",
+                "Menu", "MenuItem"}) {
+            setColor(key + ".selectionBackground", theme.color("accent.primary"));
+            setColor(key + ".selectionForeground", theme.primaryForeground());
+        }
+        setColor("Label.foreground", theme.color("text.primary"));
+        setColor("TableHeader.background", theme.color("table.header.background"));
+        setColor("TableHeader.foreground", theme.color("table.header.foreground"));
+        setColor("Component.focusColor", theme.focusColor());
+        setColor("Component.borderColor", theme.color("panel.border"));
+        setColor("Component.focusedBorderColor", theme.focusColor());
+        setColor("Button.default.background", theme.color("accent.primary"));
+        setColor("Button.default.foreground", theme.primaryForeground());
+        return installed;
+    }
+
+    private void setColor(String key, java.awt.Color color) {
+        UIManager.put(key, new ColorUIResource(color));
+        paletteOverrideKeys.add(key);
     }
 
     private void configureDefaults() {

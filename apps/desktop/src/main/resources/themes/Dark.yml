@@ -1,0 +1,72 @@
+# Dosya Yolu: REPO_ROOT/apps/desktop/src/main/resources/themes/Dark.yml
+# Amac: Dark theme from approved DevStandards 3.6.1 candidate
+# Modul - View YAML
+# Version: 0.3.1
+# Aciklama: Palette pin 2afad1d1d34ce7cd88443aeee9f608d53dad33c0; existing Turkuaz/status/layout retained.
+# Bagimli Oldugu Katman: View | Config
+
+theme:
+  id: "Dark"
+  name: "Dark"
+  mode: "dark"
+  author: "UniZip"
+
+colors:
+  on.primary: "#101B2A"
+  focus: "#9BCBFF"
+  window.background: "#202020"
+  menu.background: "#2B2B2B"
+  ribbon.top: "#8EC5FF"
+  ribbon.bottom: "#8EC5FF"
+  ribbon.border: "#8C8C8C"
+  ribbon.foreground: "#101B2A"
+  panel.background: "#2B2B2B"
+  panel.border: "#8C8C8C"
+  panel.divider: "#8C8C8C"
+  sidebar.background: "#383838"
+  tree.background: "#383838"
+  preview.background: "#2B2B2B"
+  grid.background: "#2B2B2B"
+  grid.selection.background: "#383838"
+  grid.selection.border: "#9BCBFF"
+  table.background: "#2B2B2B"
+  table.foreground: "#F5F5F5"
+  table.header.background: "#383838"
+  table.header.foreground: "#F5F5F5"
+  table.selection.background: "#8EC5FF"
+  table.selection.foreground: "#101B2A"
+  status.background: "#383838"
+  status.border: "#8C8C8C"
+  progress.background: "#383838"
+  progress.foreground: "#60CDFF"
+  text.primary: "#F5F5F5"
+  text.secondary: "#C8C8C8"
+  text.muted: "#C8C8C8"
+  accent.primary: "#8EC5FF"
+  accent.primary.dark: "#8EC5FF"
+  accent.secondary: "#8EC5FF"
+  accent.soft: "#383838"
+  success: "#159E73"
+  warning: "#E2A21A"
+  danger: "#D84A4A"
+
+fonts:
+  default.family: "Segoe UI"
+  default.size: 13
+  menu.family: "Segoe UI"
+  menu.size: 13
+  toolbar.family: "Segoe UI"
+  toolbar.size: 13
+  grid.family: "Segoe UI"
+  grid.size: 12
+  title.family: "Segoe UI"
+  title.size: 15
+  mono.family: "Consolas"
+  mono.size: 12
+
+spacing:
+  xs: 4
+  sm: 8
+  md: 12
+  lg: 16
+  xl: 24
