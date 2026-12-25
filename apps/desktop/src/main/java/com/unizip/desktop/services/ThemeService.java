@@ -63,11 +63,12 @@ public final class ThemeService {
     }
 
     public List<ThemeOptionModel> availableThemes() {
-        return List.of(new ThemeOptionModel(
-                DEFAULT_THEME_ID,
-                tokens.getOrDefault("theme.name", "Turkuaz"),
-                tokens.getOrDefault("theme.mode", "light")
-        ));
+        return List.of(DEFAULT_THEME_ID, "Light", "Dark").stream()
+                .map(id -> {
+                    Map<String, String> theme = loadTokens(id);
+                    return new ThemeOptionModel(id, theme.getOrDefault("theme.name", id),
+                            theme.getOrDefault("theme.mode", "light"));
+                }).toList();
     }
 
     public boolean activateTheme(String themeId) {
@@ -97,6 +98,14 @@ public final class ThemeService {
         }
     }
 
+    public Color primaryForeground() {
+        return tokens.containsKey("colors.on.primary") ? color("on.primary") : Color.WHITE;
+    }
+
+    public Color focusColor() {
+        return tokens.containsKey("colors.focus") ? color("focus") : color("accent.primary");
+    }
+
     public Font font(String key) {
         String family = tokens.getOrDefault("fonts." + key + ".family", tokens.get("fonts.default.family"));
         String sizeText = tokens.getOrDefault("fonts." + key + ".size", tokens.get("fonts.default.size"));
@@ -121,7 +130,7 @@ public final class ThemeService {
     public void applyButtonStyle(JComponent component, boolean primary) {
         if (primary) {
             component.setBackground(color("accent.primary"));
-            component.setForeground(Color.WHITE);
+            component.setForeground(primaryForeground());
         } else {
             component.setBackground(color("panel.background"));
             component.setForeground(color("text.primary"));
@@ -160,7 +169,11 @@ public final class ThemeService {
         if ("bandizip-classic".equalsIgnoreCase(themeId.trim())) {
             return DEFAULT_THEME_ID;
         }
-        return themeId.trim();
+        String normalized = themeId.trim();
+        if ("Light".equalsIgnoreCase(normalized)) return "Light";
+        if ("Dark".equalsIgnoreCase(normalized)) return "Dark";
+        if (DEFAULT_THEME_ID.equalsIgnoreCase(normalized)) return DEFAULT_THEME_ID;
+        return normalized;
     }
 
     private int parseInt(String value, int fallback) {

@@ -105,7 +105,7 @@ public final class MainApp {
         SettingsRepository settingsRepository = new SettingsRepository(userDataDirectory);
         ThemeService themeService = new ThemeService(yamlTool, settingsRepository);
         FlatLafTool flatLafTool = new FlatLafTool();
-        flatLafTool.install(themeService.activeThemeMode());
+        flatLafTool.install(themeService);
         LanguageService languageService = new LanguageService(yamlTool, settingsRepository);
         FileAssociationService fileAssociationService = new FileAssociationService(
                 new WindowsRegistryTool(), runtimeServices.windowsAssociationIdentity());

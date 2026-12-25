@@ -1012,7 +1012,7 @@ public final class MainFrame extends JFrame {
         }
         Color activeForeground = UIManager.getColor("Table.selectionForeground");
         if (activeForeground == null) {
-            activeForeground = Color.WHITE;
+            activeForeground = themeService.primaryForeground();
         }
         applyViewButtonState(detailsViewButton, details, activeBackground, activeForeground, "details");
         applyViewButtonState(gridViewButton, !details, activeBackground, activeForeground, "grid");
@@ -1511,7 +1511,7 @@ public final class MainFrame extends JFrame {
 
     private void rebuildAfterThemeChange() {
         SwingUtilities.invokeLater(() -> {
-            flatLafTool.install(themeService.activeThemeMode());
+            flatLafTool.install(themeService);
             UIManager.put("RootPane.background", themeService.color("window.background"));
             getContentPane().removeAll();
             getContentPane().setBackground(themeService.color("window.background"));
