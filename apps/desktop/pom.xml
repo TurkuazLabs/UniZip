@@ -20,6 +20,14 @@ Bagimli Oldugu Katman: Config
     <name>UniZip Desktop</name>
     <description>UniZip Community desktop application</description>
 
+    <licenses>
+        <license>
+            <name>Mozilla Public License 2.0</name>
+            <url>https://www.mozilla.org/MPL/2.0/</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
+
     <properties>
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
