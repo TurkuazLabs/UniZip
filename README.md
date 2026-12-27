@@ -21,8 +21,9 @@ Bu public repository **UniZip Community Edition** kaynak kodunu barindirir.
 ## Community ve Pro
 
 **Community Edition**
-- Bu public repoda bulunan TurkuazLabs kaynaklari Apache License 2.0 altindadir.
-- Kaynak kod kullanilabilir, degistirilebilir ve Apache-2.0 kosullarina uygun olarak dagitilabilir.
+- TurkuazLabs'in hak sahibi oldugu Community kaynak kodu MPL-2.0 altindadir; kapsam [LICENSING.md](LICENSING.md) dosyasindadir.
+- Onceki Apache-2.0 haklari korunur; eski lisans ve NOTICE `LICENSES/` altindadir.
+- Kaynak kod MPL-2.0 kosullarina uygun olarak kullanilabilir, degistirilebilir ve dagitilabilir.
 - Bu repoda bulunan OpenCart entitlement entegrasyonu da Community kaynak agacinin parcasidir.
 
 **Pro Edition**
